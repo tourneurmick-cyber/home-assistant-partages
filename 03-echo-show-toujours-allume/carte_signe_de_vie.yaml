@@ -1,0 +1,40 @@
+# Carte INVISIBLE à placer sur le tableau affiché par l'Echo (nécessite custom:button-card).
+# Elle envoie chaque minute l'heure actuelle dans input_datetime.echo_signe_de_vie_du_tableau, tant que la page
+# est vraiment active (si Silk est en pause, le JavaScript s'arrête → plus de signe de vie → réouverture).
+type: custom:button-card
+entity: sensor.time   # n'importe quelle entité qui existe
+show_icon: false
+show_name: false
+show_state: false
+tap_action:
+  action: none
+custom_fields:
+  hb: >-
+    [[[ if (!window._echoBattement) { const envoyer = () => { try { if (document.visibilityState !== 'visible') return;
+    const h = document.querySelector('home-assistant'); if (h && h.hass) { h.hass.callService('input_datetime',
+    'set_datetime', {entity_id: 'input_datetime.echo_signe_de_vie_du_tableau', timestamp: Math.floor(Date.now() / 1000)}); } }
+    catch (e) {} }; window._echoBattement = setInterval(envoyer, 60000); document.addEventListener('visibilitychange', envoyer);
+    setTimeout(envoyer, 3000); } return ''; ]]]
+styles:
+  card:
+    - height: 0px
+    - min-height: 0px
+    - padding: "0"
+    - margin: "0"
+    - border: none
+    - box-shadow: none
+    - background: transparent
+    - overflow: hidden
+  grid:
+    - display: none
+
+---
+# Carte iframe INVISIBLE (4 px) qui lit la vidéo noire en boucle : l'écran de l'Echo ne se met pas en veille.
+# Nécessite card-mod pour la rendre invisible.
+type: iframe
+url: /local/eveil/index.html
+aspect_ratio: 1%
+card_mod:
+  style: >-
+    ha-card { position: fixed !important; bottom: 0; left: 0; width: 4px !important; height: 4px !important;
+    overflow: hidden; opacity: .01; pointer-events: none; border: none; background: transparent; box-shadow: none; }

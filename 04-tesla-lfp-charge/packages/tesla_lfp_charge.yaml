@@ -1,0 +1,196 @@
+# =====================================================================================================
+# Tesla à batterie LFP : limite de charge 90 % / 100 % une fois par semaine + mode « Départ 100 % »
+# Testé avec : Tesla Model 3 RWD (LFP), intégration Tesla Fleet, borne Tesla Wall Connector (intégration
+#              locale), intégration « Retry » (répète les commandes quand la voiture dort), Solcast.
+# La planification des heures de charge reste faite par le fournisseur (appli ENGIE « prête pour 15h30 ») :
+# HA ne règle que la LIMITE, et ne démarre lui-même la charge que pour un départ si c'est nécessaire.
+# =====================================================================================================
+
+input_boolean:
+  tesla_charge_100_pour_un_depart:
+    name: Tesla charge 100 % pour un départ
+    icon: mdi:car-arrow-right
+  tesla_charge_rapide:
+    name: Tesla charge rapide
+    icon: mdi:flash
+
+input_datetime:
+  tesla_heure_de_depart:
+    name: Tesla heure de départ
+    has_date: true
+    has_time: true
+  tesla_derniere_charge_a_100:
+    name: Tesla dernière charge à 100 %
+    has_date: true
+    has_time: false
+
+automation:
+  # ---------------------------------------------------------------------------------------------------
+  # Limite quotidienne 90 %, 100 % une fois par semaine (de préférence un jour de soleil)
+  # « Charge complète » = 99 % ou plus : le dernier pourcent d'une LFP est très lent et le fournisseur
+  # coupe souvent la charge à l'heure cible avant (observé : bloquée à 99 % pendant 1 h 20).
+  # ---------------------------------------------------------------------------------------------------
+  - id: tesla_limite_lfp
+    alias: Tesla - limite de charge 90 %, et 100 % une fois par semaine au soleil
+    mode: queued
+    max: 3
+    triggers:
+      - trigger: time
+        at: "07:00:00"
+        id: matin
+      - trigger: numeric_state
+        entity_id: sensor.tesla_model_3_niveau_de_batterie   # À ADAPTER
+        above: 98
+        id: plein
+    actions:
+      - choose:
+          - conditions:
+              - condition: trigger
+                id: plein
+            sequence:
+              - action: input_datetime.set_datetime
+                target: { entity_id: input_datetime.tesla_derniere_charge_a_100 }
+                data: { date: "{{ now().date() | string }}" }
+              - if:
+                  - condition: state
+                    entity_id: input_boolean.tesla_charge_100_pour_un_depart
+                    state: "off"
+                then:
+                  - action: retry.action
+                    continue_on_error: true
+                    data:
+                      action: number.set_value
+                      retries: 4
+                      backoff: "[[ 30 ]]"
+                      inner_data:
+                        entity_id: number.tesla_model_3_limite_de_recharge   # À ADAPTER
+                        value: 90
+          - conditions:
+              - condition: trigger
+                id: matin
+            sequence:
+              - variables:
+                  aujourdhui: "{{ states('sensor.solcast_pv_forecast_previsions_pour_aujourd_hui') | float(0) }}"   # À ADAPTER
+                  demain: "{{ states('sensor.solcast_pv_forecast_previsions_pour_demain') | float(0) }}"           # À ADAPTER
+                  jours: >-
+                    {% set d = states('input_datetime.tesla_derniere_charge_a_100') %}
+                    {{ (now().date() - strptime(d, '%Y-%m-%d').date()).days if d | length == 10 else 99 }}
+              - variables:
+                  # 100 % si ≥ 7 jours (obligatoire), ou ≥ 4 jours ET journée ensoleillée (≥ 5 kWh prévus et pas mieux demain)
+                  cent: >-
+                    {{ is_state('input_boolean.tesla_charge_100_pour_un_depart', 'on') or jours >= 7
+                       or (jours >= 4 and aujourdhui >= 5 and aujourdhui >= demain) }}
+              - if:
+                  - condition: template
+                    value_template: "{{ states('number.tesla_model_3_limite_de_recharge') | int(0) != (100 if cent else 90) }}"
+                then:
+                  - action: retry.action
+                    continue_on_error: true
+                    data:
+                      action: number.set_value
+                      retries: 4
+                      backoff: "[[ 30 ]]"
+                      inner_data:
+                        entity_id: number.tesla_model_3_limite_de_recharge
+                        value: "{{ 100 if cent else 90 }}"
+
+  # ---------------------------------------------------------------------------------------------------
+  # Mode « Départ 100 % » : limite 100 % jusqu'au départ ; HA ne lance lui-même la charge que si, au rythme
+  # de la borne (8 A ≈ 4 kW ici, 62 kWh pour 0→100 % pertes comprises, + 30 min de marge), elle ne serait
+  # plus terminée à temps. Préchauffage 15 min avant le départ (voiture branchée = courant du réseau).
+  # ---------------------------------------------------------------------------------------------------
+  - id: tesla_depart_100
+    alias: Tesla - charge 100 % pour un départ
+    mode: queued
+    max: 3
+    max_exceeded: silent
+    triggers:
+      - trigger: state
+        entity_id: input_boolean.tesla_charge_100_pour_un_depart
+        to: "on"
+        id: active
+      - trigger: time_pattern
+        minutes: "/10"
+        id: suivi
+      - trigger: template
+        id: prechauffage
+        value_template: >-
+          {% set d = state_attr('input_datetime.tesla_heure_de_depart', 'timestamp') | float(0) %}
+          {{ d - 900 <= now().timestamp() < d }}
+      - trigger: time
+        at: input_datetime.tesla_heure_de_depart
+        id: depart
+      - trigger: numeric_state
+        entity_id: sensor.tesla_model_3_niveau_de_batterie
+        above: 99
+        id: plein
+    conditions:
+      - condition: state
+        entity_id: input_boolean.tesla_charge_100_pour_un_depart
+        state: "on"
+    variables:
+      soc: "{{ states('sensor.tesla_model_3_niveau_de_batterie') | float(-1) }}"
+      reste_h: "{{ ((state_attr('input_datetime.tesla_heure_de_depart', 'timestamp') | float(0)) - now().timestamp()) / 3600 }}"
+      heures_8a: "{{ (((100 - soc) / 100 * 62) if soc >= 0 else 50) / 4.0 + 0.5 }}"
+      heures_min: "{{ (((100 - soc) / 100 * 62) if soc >= 0 else 50) / 4.0 }}"
+      branchee: "{{ is_state('binary_sensor.tesla_model_3_cable_de_charge', 'on') }}"          # À ADAPTER
+      en_charge: "{{ is_state('binary_sensor.tesla_wall_connector_contacteur_ferme', 'on') }}"  # À ADAPTER
+    actions:
+      - choose:
+          - conditions:
+              - condition: trigger
+                id: active
+            sequence:
+              - action: retry.action
+                continue_on_error: true
+                data:
+                  action: number.set_value
+                  retries: 4
+                  backoff: "[[ 30 ]]"
+                  inner_data: { entity_id: number.tesla_model_3_limite_de_recharge, value: 100 }
+          - conditions:
+              - condition: trigger
+                id: plein
+            sequence:
+              - action: notify.mobile_app_mon_telephone   # À ADAPTER
+                data:
+                  title: "🔋 Tesla pleine pour le départ"
+                  message: "La batterie est à 100 %. Préchauffage 15 min avant le départ."
+          - conditions:
+              - condition: trigger
+                id: prechauffage
+            sequence:
+              - action: retry.action
+                continue_on_error: true
+                data:
+                  action: climate.turn_on
+                  retries: 4
+                  backoff: "[[ 20 ]]"
+                  inner_data: { entity_id: climate.tesla_model_3_climatisation }   # À ADAPTER
+          - conditions:
+              - condition: template
+                value_template: "{{ trigger.id == 'depart' or reste_h <= 0 }}"
+            sequence:
+              - action: input_boolean.turn_off
+                target: { entity_id: input_boolean.tesla_charge_100_pour_un_depart }
+          - conditions:
+              - condition: template
+                value_template: "{{ soc >= 0 and soc < 100 and reste_h <= heures_8a and branchee }}"
+            sequence:
+              - if:
+                  - condition: template
+                    value_template: "{{ reste_h < heures_min }}"
+                then:
+                  - action: input_boolean.turn_on
+                    target: { entity_id: input_boolean.tesla_charge_rapide }
+              - if:
+                  - condition: template
+                    value_template: "{{ not en_charge }}"
+                then:
+                  - action: retry.action
+                    continue_on_error: true
+                    data:
+                      action: switch.turn_on
+                      retries: 3
+                      backoff: "[[ 30 ]]"
+                      inner_data: { entity_id: switch.tesla_model_3_recharge }   # À ADAPTER

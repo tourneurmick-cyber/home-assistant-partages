@@ -1,0 +1,172 @@
+# =====================================================================================================
+# Batterie domestique VIRTUELLE (simulation) avec le tarif ENGIE Flextime (Belgique)
+# Simule, toutes les 30 s, ce qu'aurait fait une batterie à partir du compteur P1 (HomeWizard) :
+#   - surplus solaire injecté → stocké ; consommation → restituée ;
+#   - recharge de nuit sur le réseau en super creuses (semaine) jusqu'à une cible qui laisse la place
+#     au soleil du lendemain (prévision Solcast) ;
+#   - jamais de décharge en super creuses, ni pendant la recharge d'une voiture électrique ;
+#   - puissance de recharge de nuit limitée pour rester sous un plafond (tarif capacitaire).
+# Réglé ici pour : Zendure SolarFlow 2400 AC+ + 1 AB3000L = 5,28 kWh, 2,4 kW, rendement 95 % + 95 %.
+# Lire le README.md du dossier.
+# =====================================================================================================
+
+input_text:
+  batterie_virtuelle_etat:
+    name: Batterie virtuelle - état
+    max: 255
+
+input_number:
+  batterie_virtuelle_frais_reseau_et_taxes_par_kwh:
+    name: Batterie virtuelle - frais réseau et taxes (€/kWh)
+    min: 0
+    max: 0.5
+    step: 0.01
+    initial: 0.10
+  plafond_puissance_maison_kw:
+    name: Plafond de puissance de la maison (kW)
+    min: 2
+    max: 15
+    step: 0.5
+    initial: 6
+
+template:
+  # Tranche ENGIE Flextime : tous les jours 01h-07h super creuses ;
+  # semaine : 07h-11h et 17h-22h pleines, 11h-17h et 22h-01h creuses ;
+  # week-end : 11h-17h super creuses, sinon creuses.
+  - sensor:
+      - name: Tranche ENGIE
+        unique_id: tranche_engie_code
+        icon: mdi:clock-time-four-outline
+        state: >-
+          {% set h = now().hour %}{% set we = now().weekday() >= 5 %}
+          {% if 1 <= h < 7 %}superoffpeak
+          {% elif we %}{{ 'superoffpeak' if 11 <= h < 17 else 'offpeak' }}
+          {% elif 7 <= h < 11 or 17 <= h < 22 %}peak
+          {% else %}offpeak{% endif %}
+      # Prix du moment, d'après l'intégration officielle ENGIE Belgium.  # À ADAPTER (noms de vos capteurs)
+      - name: Prix électricité achat
+        unique_id: prix_electricite_achat
+        unit_of_measurement: EUR/kWh
+        state: >-
+          {% set m = {'peak': 'pointe', 'offpeak': 'creuse', 'superoffpeak': 'super_creuse'} %}
+          {{ states('sensor.engie_achat_' ~ m.get(states('sensor.tranche_engie'), 'x')) | float(0) }}
+      - name: Prix électricité revente
+        unique_id: prix_electricite_revente
+        unit_of_measurement: EUR/kWh
+        state: >-
+          {% set m = {'peak': 'pointe', 'offpeak': 'creuse', 'superoffpeak': 'super_creuse'} %}
+          {{ states('sensor.engie_revente_' ~ m.get(states('sensor.tranche_engie'), 'x')) | float(0) }}
+
+  # Capteurs lisibles (graphiques, tableau Énergie)
+  - sensor:
+      - name: Batterie virtuelle charge
+        unique_id: batterie_virtuelle_charge
+        unit_of_measurement: "%"
+        device_class: battery
+        state_class: measurement
+        state: >-
+          {% set t = states('input_text.batterie_virtuelle_etat') %}
+          {{ (((t | from_json).soc | float(0)) / 5.28 * 100) | round(0) if t.startswith('{') else 0 }}
+      - name: Batterie virtuelle énergie stockée
+        unique_id: batterie_virtuelle_energie_stockee
+        unit_of_measurement: kWh
+        device_class: energy
+        state_class: total_increasing
+        state: >-
+          {% set t = states('input_text.batterie_virtuelle_etat') %}
+          {{ ((t | from_json)['in'] | float(0)) | round(2) if t.startswith('{') else 0 }}
+      - name: Batterie virtuelle énergie restituée
+        unique_id: batterie_virtuelle_energie_restituee
+        unit_of_measurement: kWh
+        device_class: energy
+        state_class: total_increasing
+        state: >-
+          {% set t = states('input_text.batterie_virtuelle_etat') %}
+          {{ ((t | from_json)['out'] | float(0)) | round(2) if t.startswith('{') else 0 }}
+      - name: Batterie virtuelle gain
+        unique_id: batterie_virtuelle_gain
+        unit_of_measurement: EUR
+        device_class: monetary
+        state_class: total
+        state: >-
+          {% set t = states('input_text.batterie_virtuelle_etat') %}
+          {{ ((t | from_json).gain | float(0)) | round(2) if t.startswith('{') else 0 }}
+      - name: Coût électricité sans batterie
+        unique_id: cout_electricite_sans_batterie
+        unit_of_measurement: EUR
+        device_class: monetary
+        state_class: total
+        state: >-
+          {% set t = states('input_text.batterie_virtuelle_etat') %}
+          {{ ((t | from_json).get('cout', 0) | float(0)) | round(2) if t.startswith('{') else 0 }}
+
+automation:
+  - id: batterie_virtuelle_simulation
+    alias: Énergie - batterie virtuelle (simulation)
+    description: >-
+      Gain = kWh restitués × (prix d'achat du moment + frais) − kWh solaires stockés × prix de revente
+      − kWh réseau stockés × (prix d'achat + frais). Coût réel sans batterie dans « cout » (hors abonnement
+      et tarif capacitaire). État JSON dans input_text.batterie_virtuelle_etat (255 caractères max).
+    mode: single
+    max_exceeded: silent
+    triggers:
+      - trigger: time_pattern
+        seconds: "/30"
+    conditions:
+      - condition: template
+        value_template: "{{ states('sensor.p1_meter_puissance') | is_number }}"   # À ADAPTER (P1 en W, négatif = injection)
+    actions:
+      - variables:
+          cap: 5.28          # kWh utiles  # À ADAPTER
+          pmax: 2400         # W en charge et en décharge  # À ADAPTER
+          eff: 0.95          # rendement à la charge ET à la décharge
+          dt: "{{ 30 / 3600 }}"
+          achat: "{{ states('sensor.prix_electricite_achat') | float(0.15) + states('input_number.batterie_virtuelle_frais_reseau_et_taxes_par_kwh') | float(0.1) }}"
+          revente: "{{ states('sensor.prix_electricite_revente') | float(0.06) }}"
+          p: "{{ states('sensor.p1_meter_puissance') | float(0) }}"
+          imp: "{{ states('sensor.p1_meter_importation_d_energie') | float(-1) }}"   # À ADAPTER (kWh importés, total)
+          exp: "{{ states('sensor.p1_meter_exportation_d_energie') | float(-1) }}"   # À ADAPTER (kWh exportés, total)
+          plafond_w: "{{ states('input_number.plafond_puissance_maison_kw') | float(6) * 1000 }}"
+          super_creuse: "{{ is_state('sensor.tranche_engie', 'superoffpeak') }}"
+          semaine: "{{ now().weekday() < 5 }}"
+          voiture: "{{ is_state('binary_sensor.tesla_wall_connector_contacteur_ferme', 'on') }}"   # À ADAPTER (borne en charge)
+          cible_nuit: >-
+            {% set prev = states('sensor.solcast_pv_forecast_previsions_pour_aujourd_hui') | float(0) %}
+            {{ [0, [5.28, 5.28 - [0, prev * 0.85 - 2.5] | max] | min] | max }}
+          jour: "{{ now().day }}"
+          e: "{% set t = states('input_text.batterie_virtuelle_etat') %}{{ (t | from_json) if t.startswith('{') else {'soc': 0, 'in': 0, 'out': 0, 'gain': 0} }}"
+      - variables:
+          nouveau: >-
+            {% set soc = e.soc | float(0) %}
+            {% set ns = namespace(ein=0, eout=0, eg=0, soc=soc) %}
+            {% if p < -30 %}
+              {% set grid = [ -p, pmax ] | min * dt / 1000 %}
+              {% set ns.ein = [grid, (cap - soc) / eff] | min %}{% set ns.soc = soc + ns.ein * eff %}
+            {% else %}
+              {% set pcharge = [pmax, plafond_w - p] | min %}
+              {% if super_creuse and semaine and soc < cible_nuit - 0.01 and pcharge > 100 %}
+                {% set ns.eg = [pcharge * dt / 1000, (cible_nuit - soc) / eff] | min %}{% set ns.soc = soc + ns.eg * eff %}
+              {% elif p > 30 and not voiture and not super_creuse %}
+                {% set besoin = [ p, pmax ] | min * dt / 1000 %}
+                {% set ns.eout = [besoin, soc * eff] | min %}{% set ns.soc = soc - ns.eout / eff %}
+              {% endif %}
+            {% endif %}
+            {% set ia = e.get('ia', -1) | float(-1) %}{% set ea = e.get('ea', -1) | float(-1) %}
+            {% set di = (imp - ia) if (imp >= 0 and ia >= 0 and 0 <= imp - ia < 5) else 0 %}
+            {% set de = (exp - ea) if (exp >= 0 and ea >= 0 and 0 <= exp - ea < 5) else 0 %}
+            {% set dc = di * achat - de * revente %}
+            {% set dg = ns.eout * achat - ns.ein * revente - ns.eg * achat %}
+            {% set meme = (e.get('d', 0) | int(0)) == (jour | int) %}
+            {{ {'soc': (ns.soc | round(4)), 'in': ((e['in'] | float(0) + ns.ein + ns.eg) | round(4)),
+                'out': ((e['out'] | float(0) + ns.eout) | round(4)), 'gain': ((e['gain'] | float(0) + dg) | round(4)),
+                'cout': ((e.get('cout', 0) | float(0) + dc) | round(4)),
+                'ia': (imp if imp >= 0 else ia), 'ea': (exp if exp >= 0 else ea), 'd': (jour | int),
+                'jg': (((e.get('jg', 0) | float(0)) if meme else 0) + dg) | round(3),
+                'r': ((e.get('r', 0) | float(0)) + ns.eg) | round(2)} | to_json }}
+      - condition: template
+        value_template: "{{ nouveau != states('input_text.batterie_virtuelle_etat') }}"
+      - action: input_text.set_value
+        target:
+          entity_id: input_text.batterie_virtuelle_etat
+        data:
+          value: "{{ nouveau }}"

@@ -1,0 +1,203 @@
+# =====================================================================================================
+# Vaillant ecoTEC + ebusd : programme d'eau chaude, pression du circuit, flamme, alertes
+# Testé sur : ecoTEC plus VC BE 306/5-5 (régulateur BAI00, SW0604 HW5502) avec ballon séparé de 150 L,
+#             adaptateur « eBUS Adapter Shield C5 » (mode enhanced, TCP 9999), module HA « eBUSd »
+#             (dépôt LukasGrebe/ha-addons) avec les options :  --mqttjson  --accesslevel=*
+#             Thermostat Tado branché sur la borne « 24V= RT » de la chaudière (il reste le maître du chauffage).
+# Lire le README.md du dossier avant d'activer quoi que ce soit.
+# =====================================================================================================
+
+# -----------------------------------------------------------------------------------------------------
+# 1) Valeurs que la découverte automatique d'ebusd ne crée pas : pression du circuit et flamme.
+#    ebusd les interroge en continu grâce à « ?1 » publié sur …/get (voir l'automatisation plus bas).
+#    Avec --mqttjson, ebusd publie {"champ": {"value": ...}} : on prend le premier champ.
+# -----------------------------------------------------------------------------------------------------
+mqtt:
+  sensor:
+    - name: Chaudière pression d'eau
+      unique_id: chaudiere_pression_eau
+      state_topic: ebusd/bai/WaterPressure
+      value_template: "{{ (value_json.values() | list | first).value }}"
+      unit_of_measurement: bar
+      device_class: pressure
+      state_class: measurement
+      icon: mdi:gauge
+  binary_sensor:
+    - name: Chaudière flamme
+      unique_id: chaudiere_flamme
+      state_topic: ebusd/bai/Flame
+      value_template: "{{ (value_json.values() | list | first).value }}"
+      payload_on: "on"
+      payload_off: "off"
+      icon: mdi:fire
+
+# -----------------------------------------------------------------------------------------------------
+# 2) Interrupteur général du programme
+# -----------------------------------------------------------------------------------------------------
+input_boolean:
+  eau_chaude_programme_actif:
+    name: Eau chaude - programme actif
+    icon: mdi:water-boiler-auto
+
+# -----------------------------------------------------------------------------------------------------
+# 3) Consigne voulue du ballon à chaque instant (à adapter à vos horaires de douche)
+#    - 60 °C le dimanche 9h-10h30 (anti-légionelle), MÊME en absence ;
+#    - 50 °C (confort) : lun-jeu 15h30-19h, ven-sam 15h30-20h30, dim 10h30-13h30 ;
+#    - 40 °C (éco) le reste du temps et en mode absent.
+#    ATTENTION : la chaudière plafonne la consigne au bouton d'eau chaude de sa façade →
+#    mettre ce bouton sur 60 °C, c'est HA qui baisse ensuite à 50 / 40 °C.
+# -----------------------------------------------------------------------------------------------------
+template:
+  - sensor:
+      - name: Eau chaude consigne programme
+        unique_id: eau_chaude_consigne_programme
+        unit_of_measurement: "°C"
+        device_class: temperature
+        icon: mdi:water-thermometer
+        state: >-
+          {% set n = now() %}{% set wd = n.weekday() %}{% set hm = n.strftime('%H:%M') %}
+          {% if wd == 6 and '09:00' <= hm < '10:30' %}60
+          {% elif is_state('input_boolean.mode_absent', 'on') %}40
+          {% elif wd <= 3 and '15:30' <= hm < '19:00' %}50
+          {% elif wd in [4, 5] and '15:30' <= hm < '20:30' %}50
+          {% elif wd == 6 and '10:30' <= hm < '13:30' %}50
+          {% else %}40{% endif %}
+        # input_boolean.mode_absent : # À ADAPTER (votre propre « mode absent », ou supprimer la ligne)
+        attributes:
+          periode: >-
+            {% set n = now() %}{% set wd = n.weekday() %}{% set hm = n.strftime('%H:%M') %}
+            {% if wd == 6 and '09:00' <= hm < '10:30' %}Anti-légionelle
+            {% elif is_state('input_boolean.mode_absent', 'on') %}Éco (absence)
+            {% elif (wd <= 3 and '15:30' <= hm < '19:00') or (wd in [4, 5] and '15:30' <= hm < '20:30') or (wd == 6 and '10:30' <= hm < '13:30') %}Confort
+            {% else %}Éco{% endif %}
+
+automation:
+  # ---------------------------------------------------------------------------------------------------
+  # 4) Le programme : HA joue le rôle d'un programmateur Vaillant (message SetMode, B510 00)
+  #    Format : hcmode;flowtempdesired;hwctempdesired;hwcflowtempdesired;disablehc;disablehwctapping;
+  #             disablehwcload;remotecontrolhcpump;releasebackup;releasecooling
+  #    « 60 » = température de départ du chauffage : mettez la valeur de VOTRE façade.  # À ADAPTER
+  # ---------------------------------------------------------------------------------------------------
+  - id: eau_chaude_programme_ebus
+    alias: Eau chaude - programme (consigne envoyée à la chaudière)
+    description: >-
+      Toutes les 30 s, si le programme est actif, envoie à la chaudière « mode auto, départ chauffage
+      inchangé, ballon = consigne du programme ». Le chauffage reste commandé par le thermostat sur la borne
+      24V RT (vérifié). La chaudière GARDE la dernière consigne reçue : à l'arrêt du programme, on renvoie
+      la consigne normale (50 °C). Alerte si la liaison eBUS est coupée 30 min.
+    mode: queued
+    max: 5
+    max_exceeded: silent
+    triggers:
+      - trigger: time_pattern
+        seconds: "/30"
+        id: envoi
+      - trigger: state
+        entity_id: sensor.eau_chaude_consigne_programme
+        id: envoi
+      - trigger: homeassistant
+        event: start
+        id: envoi
+      - trigger: state
+        entity_id: input_boolean.eau_chaude_programme_actif
+        to: "on"
+        id: envoi
+      - trigger: state
+        entity_id: input_boolean.eau_chaude_programme_actif
+        to: "off"
+        id: arret
+      - trigger: state
+        entity_id: binary_sensor.ebusd_global_signal   # À ADAPTER (capteur « signal » d'ebusd)
+        to: "off"
+        for: { minutes: 30 }
+        id: liaison
+    actions:
+      - choose:
+          - conditions:
+              - condition: trigger
+                id: envoi
+              - condition: state
+                entity_id: input_boolean.eau_chaude_programme_actif
+                state: "on"
+              - condition: template
+                value_template: "{{ states('sensor.eau_chaude_consigne_programme') | is_number }}"
+            sequence:
+              - action: mqtt.publish
+                data:
+                  topic: ebusd/bai/SetMode/set
+                  payload: "auto;60;{{ states('sensor.eau_chaude_consigne_programme') | int }};-;0;0;0;0;0;0"
+          - conditions:
+              - condition: trigger
+                id: arret
+            sequence:
+              - repeat:
+                  count: 3
+                  sequence:
+                    - action: mqtt.publish
+                      data:
+                        topic: ebusd/bai/SetMode/set
+                        payload: "auto;60;50;-;0;0;0;0;0;0"
+                    - delay: { seconds: 20 }
+          - conditions:
+              - condition: trigger
+                id: liaison
+              - condition: state
+                entity_id: input_boolean.eau_chaude_programme_actif
+                state: "on"
+            sequence:
+              - action: notify.mobile_app_mon_telephone   # À ADAPTER
+                data:
+                  title: "⚠️ Chaudière : liaison eBUS coupée"
+                  message: >-
+                    Home Assistant ne parle plus à la chaudière depuis 30 min. Le ballon reste à la dernière
+                    consigne envoyée. Vérifier l'adaptateur eBUS (voyant vert : fixe = BUS coupé, clignotant = OK).
+
+  # ---------------------------------------------------------------------------------------------------
+  # 5) ebusd oublie les interrogations demandées par MQTT à chaque redémarrage (le « ?1 » arrive avant
+  #    qu'il ait reconnu la chaudière : « message not found ») → on les redemande régulièrement.
+  # ---------------------------------------------------------------------------------------------------
+  - id: chaudiere_interroger_pression_flamme
+    alias: Chaudière - interroger pression et flamme (ebusd)
+    mode: restart
+    triggers:
+      - trigger: homeassistant
+        event: start
+      - trigger: state
+        entity_id: binary_sensor.ebusd_global_running   # À ADAPTER
+        to: "on"
+      - trigger: time_pattern
+        minutes: "7"
+    actions:
+      - delay: { minutes: 3 }
+      - action: mqtt.publish
+        data: { topic: ebusd/bai/WaterPressure/get, payload: "?1" }
+      - action: mqtt.publish
+        data: { topic: ebusd/bai/Flame/get, payload: "?1" }
+
+  # ---------------------------------------------------------------------------------------------------
+  # 6) Alerte pression du circuit de chauffage (normal : 1,5 à 2 bar ; sécurité de la chaudière ~0,6 bar)
+  # ---------------------------------------------------------------------------------------------------
+  - id: chaudiere_alerte_pression
+    alias: Chaudière - alerte pression du circuit de chauffage basse
+    mode: single
+    triggers:
+      - trigger: numeric_state
+        entity_id: sensor.chaudiere_pression_d_eau
+        below: 1.2
+        for: { minutes: 10 }
+        id: basse
+      - trigger: numeric_state
+        entity_id: sensor.chaudiere_pression_d_eau
+        below: 0.8
+        for: { minutes: 5 }
+        id: critique
+    conditions:
+      - condition: template
+        value_template: "{{ states('sensor.chaudiere_pression_d_eau') | is_number and states('sensor.chaudiere_pression_d_eau') | float > 0.1 }}"
+    actions:
+      - action: notify.mobile_app_mon_telephone   # À ADAPTER
+        data:
+          title: "{{ '🚨 Chaudière : pression très basse' if trigger.id == 'critique' else '⚠️ Chaudière : pression basse' }}"
+          message: >-
+            Pression du circuit de chauffage : {{ states('sensor.chaudiere_pression_d_eau') | float | round(2) }} bar
+            (normal 1,5 à 2 bar). Penser à refaire le plein du circuit.

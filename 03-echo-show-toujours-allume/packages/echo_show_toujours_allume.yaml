@@ -1,0 +1,91 @@
+# =====================================================================================================
+# Echo Show 15 : garder un tableau Home Assistant affiché en permanence dans Silk
+# Testé avec : Echo Show 15, navigateur Silk, intégration Browser Mod (navigateur enregistré « Echoshow »),
+#              intégration officielle « Alexa Devices » (pour la commande de réouverture).
+# Trois protections complémentaires (voir README) :
+#   1. vidéo noire en boucle (www/eveil) dans une carte iframe invisible → l'écran ne se met pas en veille ;
+#   2. un son de silence toutes les 4 min → Silk ne se ferme pas pour « inactivité » ;
+#   3. un « signe de vie » envoyé chaque minute par le tableau ; s'il s'arrête 3 min (Silk en pause),
+#      HA rouvre le tableau via Alexa.
+# =====================================================================================================
+
+input_datetime:
+  echo_signe_de_vie_du_tableau:
+    name: Echo - signe de vie du tableau
+    has_date: true
+    has_time: true
+    icon: mdi:heart-pulse
+
+automation:
+  - id: echo_show_silence_regulier
+    alias: Echo Show - garder le tableau ouvert (silence régulier)
+    description: >-
+      Silk se ferme seul après ~10 min sans activité. Un son de silence de 2 s (silence.wav) joué toutes les
+      4 min sur le lecteur Browser Mod l'en empêche, de 6h00 à 22h30, quand le tableau est affiché.
+      Après une réouverture de Silk, il faut avoir touché l'écran une fois pour débloquer le son.
+    mode: single
+    max_exceeded: silent
+    triggers:
+      - trigger: time_pattern
+        minutes: "/4"
+    conditions:
+      - condition: time
+        after: "06:00:00"
+        before: "22:30:00"
+      - condition: template
+        value_template: >-
+          {{ states('sensor.echoshow_browser_path').startswith('/tableau-echo')
+             and states('media_player.echoshow') in ['idle', 'paused', 'on']
+             and state_attr('media_player.echoshow', 'is_volume_muted') != true }}
+        # sensor.echoshow_browser_path, media_player.echoshow (lecteur Browser Mod), /tableau-echo :  # À ADAPTER
+    actions:
+      - action: media_player.play_media
+        continue_on_error: true
+        target:
+          entity_id: media_player.echoshow   # À ADAPTER
+        data:
+          media_content_id: /local/sons/silence.wav
+          media_content_type: music
+
+  - id: echo_show_rouvrir_tableau
+    alias: Echo Show - rouvrir le tableau de bord
+    description: >-
+      Rouvre le tableau dans Silk quand Silk est fermé, caché derrière l'accueil Alexa ou EN PAUSE (plus de
+      signe de vie depuis 3 min : les capteurs Browser Mod, eux, restent figés sur « visible »). Au plus une
+      commande toutes les 20 min : Amazon bloque le compte (« Too Many Requests ») si on lui en envoie trop.
+    mode: single
+    max_exceeded: silent
+    triggers:
+      - trigger: state
+        entity_id: sensor.echoshow_browser_path
+        to: unavailable
+        for: "00:01:00"
+      - trigger: state
+        entity_id: sensor.echoshow_browser_visibility
+        to: hidden
+        for: "00:01:00"
+      - trigger: template
+        value_template: "{{ (now().timestamp() - as_timestamp(states('input_datetime.echo_signe_de_vie_du_tableau'), 0)) > 180 }}"
+      - trigger: time_pattern
+        minutes: "/20"
+      - trigger: time
+        at: "06:00:00"
+    conditions:
+      - condition: time
+        after: "06:00:00"
+        before: "22:30:00"
+      - condition: template
+        value_template: >-
+          {{ not states('sensor.echoshow_browser_path').startswith('/tableau-echo')
+             or states('sensor.echoshow_browser_visibility') != 'visible'
+             or (now().timestamp() - as_timestamp(states('input_datetime.echo_signe_de_vie_du_tableau'), 0)) > 180 }}
+      - condition: template
+        value_template: "{{ this.attributes.last_triggered is none or (now() - this.attributes.last_triggered).total_seconds() > 1140 }}"
+    actions:
+      # Commande texte envoyée à l'Echo : déclenche une compétence/routine Alexa qui ouvre l'URL du tableau
+      # dans Silk (voir README).  # À ADAPTER (device_id de votre Echo, phrase de votre routine)
+      - action: alexa_devices.send_text_command
+        continue_on_error: true
+        data:
+          device_id: VOTRE_DEVICE_ID_ECHO
+          text_command: "ouvre tableau maison"
