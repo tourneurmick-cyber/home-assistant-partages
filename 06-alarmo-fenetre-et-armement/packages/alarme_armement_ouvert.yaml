@@ -1,0 +1,68 @@
+# Refuser le mode Nuit / prévenir en Absence quand une ouverture est restée ouverte à l'armement d'Alarmo.
+# À ADAPTER : alarm_control_panel.maison, la liste des capteurs (variable « ouverts »),
+# l'annonce vocale (tts.speak / media_player) et script.notifier (dossier 05).
+automation:
+  - id: alarme_porte_ouverte_armement
+    alias: Alarme - porte ou fenêtre ouverte à l'armement
+    description: 'Quand Alarmo s''arme : si une porte, une fenêtre ou le garage est ouvert -> en mode Nuit, l''alarme
+      est désarmée tout de suite, annonce vocale + notification ; en mode Absence, l''alarme RESTE armée (la maison
+      ne doit pas rester sans protection) et on prévient.'
+    mode: single
+    triggers:
+    - trigger: state
+      entity_id: alarm_control_panel.maison
+      to:
+      - armed_night
+      - armed_away
+    variables:
+      ouverts: |-
+        {# À ADAPTER : vos capteurs et leur nom parlé #}
+        {% set L = {'binary_sensor.porte_entree_contact': "la porte d'entrée",
+                    'binary_sensor.porte_de_jardin_contact': 'la porte de jardin',
+                    'binary_sensor.porte_fenetre_salle_a_manger_contact': 'la porte-fenêtre de la salle à manger',
+                    'binary_sensor.fenetre_buanderie_contact': 'la fenêtre de la buanderie',
+                    'cover.porte_de_garage': 'la porte de garage'} %}
+        {% set ns = namespace(l=[]) %}
+        {% for e, n in L.items() %}{% if states(e) in ['on', 'open', 'opening', 'closing'] %}{% set ns.l = ns.l + [n] %}{% endif %}{% endfor %}
+        {{ ns.l }}
+      texte: '{% if ouverts | count > 1 %}{{ ouverts[:-1] | join('', '') }} et {{ ouverts[-1] }}{% else %}{{ ouverts
+        | join('''') }}{% endif %}'
+    conditions:
+    - condition: template
+      value_template: '{{ ouverts | count > 0 }}'
+    actions:
+    - choose:
+      - conditions:
+        - condition: template
+          value_template: '{{ trigger.to_state.state == ''armed_night'' }}'
+        sequence:
+        - action: alarm_control_panel.alarm_disarm
+          target:
+            entity_id: alarm_control_panel.maison
+        - action: tts.speak
+          continue_on_error: true
+          target:
+            entity_id: tts.piper
+          data:
+            media_player_entity_id: media_player.enceinte_salon
+            message: 'Je n''arme pas l''alarme de nuit : {{ texte }} {{ ''sont ouvertes'' if ouverts | count > 1 else
+              ''est ouverte'' }}. Ferme et réessaie.'
+        - action: script.notifier
+          continue_on_error: true
+          data:
+            qui: parents
+            titre: 🌙 Alarme de nuit pas armée
+            message: '{{ texte | capitalize }} {{ ''sont ouvertes'' if ouverts | count > 1 else ''est ouverte'' }}.
+              Ferme puis réarme le mode Nuit.'
+            donnees:
+              tag: alarme_armement_ouvert
+      default:
+      - action: script.notifier
+        continue_on_error: true
+        data:
+          qui: parents
+          titre: ⚠️ Alarme armée, mais…
+          message: '{{ texte | capitalize }} {{ ''sont restées ouvertes'' if ouverts | count > 1 else ''est restée
+            ouverte'' }}. L''alarme reste armée en Absence.'
+          donnees:
+            tag: alarme_armement_ouvert

@@ -1,0 +1,87 @@
+# Relance anticipée du chauffage au retour : destination GPS de la Tesla + temps de route Waze.
+# À ADAPTER : weather.maison, sensor.temperature_salon, climate.thermostat (et la consigne),
+# binary_sensor.tout_le_monde_parti / quelqu_un_a_la_maison, les noms des personnes (personne_1…)
+# et des capteurs Waze (sensor.trajet_maison_…), les entités Tesla.
+input_datetime:
+  chauffage_absence_debut:
+    name: Chauffage - début de l'absence
+    has_date: true
+    has_time: true
+template:
+- sensor:
+  - name: Chauffage - temps de chauffe nécessaire
+    unique_id: chauffage_temps_de_chauffe
+    unit_of_measurement: min
+    icon: mdi:timer-sand
+    state: |-
+      {# temps de chauffe nécessaire (min) : 20 min + 60 × (19,5 − salon) / vitesse ; vitesse 0,5 à 1,3 °C/h selon le dehors #}
+      {% set ext = state_attr('weather.maison', 'temperature') | float(10) %}
+      {% set v = [0.5, [1.3, 0.8 + 0.03 * ext] | min] | max %}
+      {{ [30, [180, 20 + 60 * ([0, 19.5 - states('sensor.temperature_salon') | float(19)] | max) / v] | min] | max | round(0) }}
+automation:
+- id: chauffage_relance_anticipee
+  alias: Chauffage - relance anticipée au retour (Tesla GPS + Waze)
+  description: 'Relance le chauffage avant d''arriver : 1) la Tesla a la maison comme destination GPS et arrive
+    dans moins que le temps de chauffe nécessaire ; 2) après plus d''un jour d''absence : une personne se rapproche
+    depuis 10 min et son temps de route Waze est inférieur au temps de chauffe. Jamais pendant une recharge de la
+    Tesla (arrêt Superchargeur). Note aussi le début de l''absence.'
+  mode: single
+  triggers:
+  - trigger: state
+    entity_id: binary_sensor.tout_le_monde_parti
+    to: 'on'
+    id: tous_partis
+  - trigger: template
+    id: approche_tesla
+    value_template: |-
+      {% set z = state_attr('device_tracker.tesla_model_3_destination', 'in_zones') or [] %}
+      {% set dest = is_state('device_tracker.tesla_model_3_destination', 'home') or 'home' in z or 'zone.home' in z %}
+      {% set t = states('sensor.tesla_model_3_temps_pour_arriver') %}{% set dt = as_datetime(t, none) %}
+      {% if dt %}{% set eta = (as_timestamp(dt) - now().timestamp()) / 60 %}
+      {% elif t | is_number %}{% set eta = t | float %}
+      {% else %}{% set eta = 9999 %}{% endif %}
+      {{ dest and eta > -10 and eta <= states('sensor.chauffage_temps_de_chauffe') | float(60)
+         and states('sensor.tesla_model_3_en_charge') not in ['charging', 'starting'] }}
+  - trigger: template
+    id: approche_waze
+    for: 00:10:00
+    value_template: |-
+      {% set debut = state_attr('input_datetime.chauffage_absence_debut', 'timestamp') %}
+      {% set ns = namespace(m=9999) %}
+      {% for p, t in [('personne_1', 'personne_1'), ('personne_2', 'personne_2'), ('personne_3', 'personne_3'), ('personne_4', 'personne_4')] %}
+        {% if is_state('sensor.proximite_maison_direction_du_deplacement_de_' ~ p, 'towards') %}
+          {% set ns.m = [ns.m, states('sensor.trajet_maison_' ~ t) | float(9999)] | min %}
+        {% endif %}
+      {% endfor %}
+      {{ is_state('binary_sensor.tout_le_monde_parti', 'on') and debut is not none
+         and now().timestamp() - debut > 86400
+         and ns.m <= states('sensor.chauffage_temps_de_chauffe') | float(60)
+         and states('sensor.tesla_model_3_en_charge') not in ['charging', 'starting'] }}
+  actions:
+  - choose:
+    - conditions:
+      - condition: trigger
+        id: tous_partis
+      sequence:
+      - action: input_datetime.set_datetime
+        target:
+          entity_id: input_datetime.chauffage_absence_debut
+        data:
+          timestamp: '{{ now().timestamp() }}'
+    - conditions:
+      - condition: trigger
+        id:
+        - approche_tesla
+        - approche_waze
+      - condition: state
+        entity_id: binary_sensor.quelqu_un_a_la_maison
+        state: 'off'
+      - condition: template
+        value_template: '{{ state_attr(''weather.maison'', ''temperature'') | float(10) < 15 }}'
+      sequence:
+      - action: climate.set_temperature
+        target:
+          entity_id: climate.thermostat
+        data:
+          hvac_mode: heat
+          temperature: 20

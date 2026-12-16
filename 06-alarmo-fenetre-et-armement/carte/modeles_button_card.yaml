@@ -1,0 +1,133 @@
+# Modèles button-card à coller sous « button_card_templates: » en tête du tableau (mode YAML / éditeur brut).
+# À ADAPTER : les capteurs du modèle al_pret (portes / fenêtres / garage).
+button_card_templates:
+  al_capteur:
+    variables:
+      ic_on: mdi:alert
+      ic_off: mdi:check
+      t_on: Ouvert
+      t_off: Fermé
+      clign: false
+    icon: '[[[ return [''on'',''open'',''opening'',''closing''].includes(entity.state)?variables.ic_on:variables.ic_off
+      ]]]'
+    label: '[[[ const a=[''on'',''open'',''opening'',''closing''].includes(entity.state); if([''unavailable'',''unknown''].includes(entity.state))
+      return ''Indispo''; const d=new Date(entity.last_changed); return (a?variables.t_on:variables.t_off)+'' · ''+String(d.getHours()).padStart(2,''0'')+'':''+String(d.getMinutes()).padStart(2,''0'')
+      ]]]'
+    show_label: true
+    show_state: false
+    tap_action:
+      action: more-info
+    styles:
+      card:
+      - padding: 8px 6px
+      - border-radius: 14px
+      - border: none
+      - background: '[[[ const a=[''on'',''open'',''opening'',''closing''].includes(entity.state); return [''unavailable'',''unknown''].includes(entity.state)?''rgba(140,140,140,.12)'':(a?''rgba(229,72,77,.28)'':''rgba(255,255,255,.05)'')
+          ]]]'
+      - animation: '[[[ return variables.clign && entity.state===''on'' ? ''al-clign 1s ease-in-out infinite'' : ''none''
+          ]]]'
+      grid:
+      - grid-template-areas: '"i n" "i l"'
+      - grid-template-columns: 28px 1fr
+      - column-gap: 8px
+      icon:
+      - width: 22px
+      - color: '[[[ const a=[''on'',''open'',''opening'',''closing''].includes(entity.state); return [''unavailable'',''unknown''].includes(entity.state)?''#777'':(a?''#ff6b6b'':''#6fbf73'')
+          ]]]'
+      name:
+      - justify-self: start
+      - font-size: 12px
+      - font-weight: '700'
+      - color: '#f1f1f1'
+      - white-space: nowrap
+      - overflow: hidden
+      - text-overflow: ellipsis
+      - max-width: 100%
+      label:
+      - justify-self: start
+      - font-size: 10.5px
+      - color: '[[[ return [''on'',''open'',''opening'',''closing''].includes(entity.state)?''#ffb3b3'':''#9a9ba3''
+          ]]]'
+    extra_styles: '@keyframes al-clign { 0%,100% { box-shadow: 0 0 0 rgba(229,72,77,0); } 50% { box-shadow: 0 0 14px
+      rgba(229,72,77,.9); } }'
+  al_titre:
+    tap_action:
+      action: none
+    styles:
+      card:
+      - background: none
+      - border: none
+      - box-shadow: none
+      - padding: 10px 2px 2px
+      grid:
+      - grid-template-areas: '"i n"'
+      - grid-template-columns: 22px 1fr
+      - column-gap: 8px
+      icon:
+      - width: 18px
+      - color: '#ff7a29'
+      name:
+      - justify-self: start
+      - font-size: 13px
+      - font-weight: '800'
+      - letter-spacing: .06em
+      - text-transform: uppercase
+      - color: '#c9cad1'
+  al_action:
+    variables:
+      rgb: 255,160,64
+      actif: '[[[ const l = (variables && variables.liste) || [entity && entity.entity_id]; return l.some(e => states[e]
+        && states[e].state===''on'') ]]]'
+    show_state: false
+    styles:
+      card:
+      - padding: 10px 6px
+      - border-radius: 14px
+      - border: none
+      - background: '[[[ return variables.actif ? ''rgba(''+variables.rgb+'',.3)'' : ''rgba(255,255,255,.05)'' ]]]'
+      icon:
+      - width: 24px
+      - color: '[[[ return variables.actif ? ''rgb(''+variables.rgb+'')'' : ''#c9cad1'' ]]]'
+      name:
+      - font-size: 11.5px
+      - font-weight: '700'
+      - color: '#f1f1f1'
+      - white-space: normal
+  al_pret:
+    triggers_update:
+    - binary_sensor.porte_entree_contact
+    - binary_sensor.porte_de_jardin_contact
+    - binary_sensor.porte_fenetre_salle_a_manger_contact
+    - binary_sensor.fenetre_buanderie_contact
+    - cover.porte_de_garage
+    variables:
+      ouverts: '[[[ const L={''binary_sensor.porte_entree_contact'':''Porte d’entrée'',''binary_sensor.porte_de_jardin_contact'':''Porte
+        jardin'',''binary_sensor.porte_fenetre_salle_a_manger_contact'':''Porte-fenêtre SAM'',''binary_sensor.fenetre_buanderie_contact'':''Fenêtre
+        buanderie'',''cover.porte_de_garage'':''Garage''}; return Object.keys(L).filter(e=>states[e]&&[''on'',''open'',''opening'',''closing''].includes(states[e].state)).map(e=>L[e]);
+        ]]]'
+    tap_action:
+      action: none
+    show_state: false
+    icon: '[[[ return variables.ouverts.length ? ''mdi:alert-octagon'' : ''mdi:check-decagram'' ]]]'
+    name: '[[[ const o=variables.ouverts; return o.length ? ''Pas prêt : '' + o.join('', '') + (o.length>1?'' ouverts'':''
+      ouvert(e)'') : ''Tout est fermé : prêt à armer'' ]]]'
+    styles:
+      card:
+      - padding: 10px 12px
+      - border-radius: 14px
+      - border: none
+      - background: '[[[ return variables.ouverts.length ? ''rgba(229,72,77,.25)'' : ''rgba(111,191,115,.18)'' ]]]'
+      grid:
+      - grid-template-areas: '"i n"'
+      - grid-template-columns: 30px 1fr
+      - column-gap: 8px
+      icon:
+      - width: 24px
+      - color: '[[[ return variables.ouverts.length ? ''#ff6b6b'' : ''#6fbf73'' ]]]'
+      name:
+      - justify-self: start
+      - text-align: left
+      - white-space: normal
+      - font-size: 14px
+      - font-weight: '700'
+      - color: '#f1f1f1'

@@ -1,0 +1,68 @@
+# Script « Notifier les GSM » : un seul endroit pour la liste des téléphones.
+# Remplace les boucles « repeat for_each [notify.gsm_1, notify.gsm_2] » copiées dans chaque automatisation.
+# À ADAPTER : l'annuaire (prénoms courts -> services notify.mobile_app_...) et la liste des parents.
+script:
+  notifier:
+    alias: Notifier les GSM
+    icon: mdi:cellphone-message
+    description: Envoie une notification aux GSM de la famille. La liste des GSM n'existe qu'ici. qui = parents (par
+      défaut), famille, un prénom court, une liste ([parent_1, enfant_1]) ou directement un service (mobile_app_...).
+    mode: parallel
+    max: 30
+    fields:
+      qui:
+        description: parents, famille, un prénom court ou une liste
+        default: parents
+        example: parents
+        selector:
+          object: {}
+      titre:
+        description: Titre (facultatif)
+        example: Porte de garage
+        selector:
+          text: {}
+      message:
+        description: Texte de la notification
+        required: true
+        example: La porte est ouverte
+        selector:
+          text:
+            multiline: true
+      donnees:
+        description: Bloc data de la notification (tag, channel, actions, image…)
+        example: '{"tag": "garage"}'
+        selector:
+          object: {}
+    variables:
+      cibles: |-
+        {# À ADAPTER : vos prénoms courts -> service notify de chaque GSM #}
+        {% set annuaire = {'parent_1': 'mobile_app_gsm_parent_1', 'parent_2': 'mobile_app_gsm_parent_2',
+                           'enfant_1': 'mobile_app_gsm_enfant_1', 'enfant_2': 'mobile_app_gsm_enfant_2'} %}
+        {% set parents = ['parent_1', 'parent_2'] %}
+        {% set q = qui if qui is defined and qui else 'parents' %}
+        {% set l = parents if q == 'parents' else annuaire.keys() | list if q == 'famille' else ([q] if q is string else q) %}
+        {% set ns = namespace(out=[]) %}
+        {% for x in l %}{% set ns.out = ns.out + [annuaire.get(x | string | lower, x | string)] %}{% endfor %}
+        {{ ns.out | unique | list }}
+      le_titre: '{{ titre if titre is defined and titre is not none else '''' }}'
+      options: '{{ donnees if donnees is defined and donnees is mapping else {} }}'
+    sequence:
+    - repeat:
+        for_each: '{{ cibles }}'
+        sequence:
+        - if:
+          - condition: template
+            value_template: '{{ le_titre | string | length > 0 }}'
+          then:
+          - action: notify.{{ repeat.item }}
+            continue_on_error: true
+            data:
+              title: '{{ le_titre }}'
+              message: '{{ message }}'
+              data: '{{ options }}'
+          else:
+          - action: notify.{{ repeat.item }}
+            continue_on_error: true
+            data:
+              message: '{{ message }}'
+              data: '{{ options }}'

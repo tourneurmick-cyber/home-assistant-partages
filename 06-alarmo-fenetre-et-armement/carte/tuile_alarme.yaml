@@ -1,0 +1,326 @@
+# Tuile qui ouvre la fenêtre Alarme (Browser Mod). Cartes nécessaires : button-card, alarmo-card,
+# advanced-camera-card, browser_mod. À ADAPTER : toutes les entités (capteurs, caméras, projecteurs, sirènes).
+# IMPORTANT : ne mettez AUCUN code [[[ … ]]] directement dans le contenu de la fenêtre (voir README).
+type: custom:button-card
+entity: alarm_control_panel.maison
+name: Alarme
+icon: mdi:shield-home
+show_state: true
+tap_action:
+  action: fire-dom-event
+  browser_mod:
+    service: browser_mod.popup
+    data:
+      title: Alarme
+      size: wide
+      content:
+        type: vertical-stack
+        cards:
+        - type: custom:alarmo-card
+          entity: alarm_control_panel.maison
+          name: Alarme maison
+          hide_keypad: true
+          show_messages: true
+          show_ready_indicator: true
+          show_bypassed_sensors: true
+          button_scale_actions: 1
+          states:
+            armed_home:
+              hide: true
+        - type: custom:button-card
+          template: al_pret
+          entity: alarm_control_panel.maison
+        - type: custom:button-card
+          template: al_titre
+          name: Portes et fenêtres
+          icon: mdi:door
+        - type: grid
+          columns: 4
+          square: false
+          cards:
+          - type: custom:button-card
+            template: al_capteur
+            entity: binary_sensor.porte_entree_contact
+            name: Porte d’entrée
+            variables:
+              ic_on: mdi:door-open
+              ic_off: mdi:door-closed
+              t_on: Ouverte
+              t_off: Fermée
+              clign: false
+          - type: custom:button-card
+            template: al_capteur
+            entity: binary_sensor.porte_de_jardin_contact
+            name: Porte jardin
+            variables:
+              ic_on: mdi:door-open
+              ic_off: mdi:door-closed
+              t_on: Ouverte
+              t_off: Fermée
+              clign: false
+          - type: custom:button-card
+            template: al_capteur
+            entity: binary_sensor.porte_fenetre_salle_a_manger_contact
+            name: Porte-fenêtre SAM
+            variables:
+              ic_on: mdi:door-open
+              ic_off: mdi:door-closed
+              t_on: Ouverte
+              t_off: Fermée
+              clign: false
+          - type: custom:button-card
+            template: al_capteur
+            entity: cover.porte_de_garage
+            name: Garage
+            variables:
+              ic_on: mdi:garage-open-variant
+              ic_off: mdi:garage-variant
+              t_on: Ouverte
+              t_off: Fermée
+              clign: false
+          - type: custom:button-card
+            template: al_capteur
+            entity: binary_sensor.fenetre_buanderie_contact
+            name: Fenêtre buanderie
+            variables:
+              ic_on: mdi:window-open-variant
+              ic_off: mdi:window-closed-variant
+              t_on: Ouverte
+              t_off: Fermée
+              clign: false
+          - type: custom:button-card
+            template: al_capteur
+            entity: binary_sensor.fenetre_salle_de_bain_contact
+            name: Fenêtre SdB
+            variables:
+              ic_on: mdi:window-open-variant
+              ic_off: mdi:window-closed-variant
+              t_on: Ouverte
+              t_off: Fermée
+              clign: false
+          - type: custom:button-card
+            template: al_capteur
+            entity: binary_sensor.fenetre_chambre_parents_contact
+            name: Ch. parents
+            variables:
+              ic_on: mdi:window-open-variant
+              ic_off: mdi:window-closed-variant
+              t_on: Ouverte
+              t_off: Fermée
+              clign: false
+          - type: custom:button-card
+            template: al_capteur
+            entity: binary_sensor.fenetre_chambre_enfant_1_contact
+            name: Ch. enfant 1
+            variables:
+              ic_on: mdi:window-open-variant
+              ic_off: mdi:window-closed-variant
+              t_on: Ouverte
+              t_off: Fermée
+              clign: false
+          - type: custom:button-card
+            template: al_capteur
+            entity: binary_sensor.fenetre_chambre_enfant_2_contact
+            name: Ch. enfant 2
+            variables:
+              ic_on: mdi:window-open-variant
+              ic_off: mdi:window-closed-variant
+              t_on: Ouverte
+              t_off: Fermée
+              clign: false
+        - type: custom:button-card
+          template: al_titre
+          name: Détection caméras (Frigate)
+          icon: mdi:cctv
+        - type: grid
+          columns: 4
+          square: false
+          cards:
+          - type: custom:button-card
+            template: al_capteur
+            entity: binary_sensor.allee_personne_confirmee
+            name: Allée
+            variables:
+              ic_on: mdi:walk
+              ic_off: mdi:shield-account-outline
+              t_on: Personne !
+              t_off: Calme
+              clign: true
+          - type: custom:button-card
+            template: al_capteur
+            entity: binary_sensor.jardin_personne_confirmee
+            name: Jardin
+            variables:
+              ic_on: mdi:walk
+              ic_off: mdi:shield-account-outline
+              t_on: Personne !
+              t_off: Calme
+              clign: true
+          - type: custom:button-card
+            template: al_capteur
+            entity: binary_sensor.zone_jardin_personne_confirmee
+            name: Zone jardin
+            variables:
+              ic_on: mdi:walk
+              ic_off: mdi:shield-account-outline
+              t_on: Personne !
+              t_off: Calme
+              clign: true
+          - type: custom:button-card
+            template: al_capteur
+            entity: binary_sensor.sonnette_personne_confirmee
+            name: Sonnette
+            variables:
+              ic_on: mdi:walk
+              ic_off: mdi:shield-account-outline
+              t_on: Personne !
+              t_off: Calme
+              clign: true
+        - type: custom:button-card
+          template: al_titre
+          name: Fumée
+          icon: mdi:smoke-detector-variant
+        - type: grid
+          columns: 3
+          square: false
+          cards:
+          - type: custom:button-card
+            template: al_capteur
+            entity: binary_sensor.fumee_entree
+            name: Fumée entrée
+            variables:
+              ic_on: mdi:fire-alert
+              ic_off: mdi:smoke-detector
+              t_on: FUMÉE !
+              t_off: OK
+              clign: true
+          - type: custom:button-card
+            template: al_capteur
+            entity: binary_sensor.fumee_salon
+            name: Fumée salon
+            variables:
+              ic_on: mdi:fire-alert
+              ic_off: mdi:smoke-detector
+              t_on: FUMÉE !
+              t_off: OK
+              clign: true
+          - type: custom:button-card
+            template: al_capteur
+            entity: binary_sensor.fumee_chambres
+            name: Fumée chambres
+            variables:
+              ic_on: mdi:fire-alert
+              ic_off: mdi:smoke-detector
+              t_on: FUMÉE !
+              t_off: OK
+              clign: true
+        - type: custom:button-card
+          template: al_titre
+          name: Caméras
+          icon: mdi:video
+        - type: custom:advanced-camera-card
+          cameras:
+          - camera_entity: camera.jardin
+            title: Jardin
+          - camera_entity: camera.entree
+            title: Entrée
+          - camera_entity: camera.sonnette
+            title: Sonnette
+          view:
+            default: live
+          menu:
+            style: hover
+          dimensions:
+            aspect_ratio: '16:9'
+          live:
+            controls:
+              thumbnails:
+                mode: below
+                media_type: events
+                show_details: false
+                size: 110
+        - type: custom:button-card
+          template: al_titre
+          name: Actions
+          icon: mdi:gesture-tap-button
+        - type: grid
+          columns: 5
+          square: false
+          cards:
+          - type: custom:button-card
+            template: al_action
+            entity: light.camera_jardin_projecteur
+            name: Projecteur jardin
+            icon: mdi:spotlight-beam
+            tap_action:
+              action: toggle
+            variables:
+              rgb: 255,200,80
+          - type: custom:button-card
+            template: al_action
+            entity: light.camera_entree_projecteur
+            name: Projecteur entrée
+            icon: mdi:spotlight-beam
+            tap_action:
+              action: toggle
+            variables:
+              rgb: 255,200,80
+          - type: custom:button-card
+            template: al_action
+            entity: siren.entree_camera_entree_sirene
+            name: Couper sirènes
+            icon: mdi:bullhorn-variant-outline
+            tap_action:
+              action: perform-action
+              perform_action: siren.turn_off
+              target:
+                entity_id:
+                - siren.entree_camera_entree_sirene
+                - siren.entree_sonnette_sirene
+                - siren.terrasse_camera_jardin_sirene
+              confirmation:
+                text: Couper les 3 sirènes des caméras ?
+            variables:
+              rgb: 229,72,77
+              liste:
+              - siren.entree_camera_entree_sirene
+              - siren.entree_sonnette_sirene
+              - siren.terrasse_camera_jardin_sirene
+          - type: custom:button-card
+            template: al_action
+            entity: input_boolean.mode_absent
+            name: Mode absent
+            icon: mdi:home-export-outline
+            tap_action:
+              action: toggle
+              confirmation:
+                text: Changer le mode absent ?
+            variables:
+              rgb: 255,160,64
+          - type: custom:button-card
+            template: al_action
+            entity: input_boolean.alarme_mode_test_sans_sirenes
+            name: Test sans sirènes
+            icon: mdi:test-tube
+            tap_action:
+              action: toggle
+            variables:
+              rgb: 255,160,64
+        - type: logbook
+          hours_to_show: 24
+          title: Journal 24 h
+          target:
+            entity_id:
+            - alarm_control_panel.maison
+            - binary_sensor.porte_entree_contact
+            - binary_sensor.porte_de_jardin_contact
+            - binary_sensor.porte_fenetre_salle_a_manger_contact
+            - binary_sensor.fenetre_buanderie_contact
+            - binary_sensor.allee_personne_confirmee
+            - binary_sensor.jardin_personne_confirmee
+            - binary_sensor.sonnette_personne_confirmee
+            - cover.porte_de_garage
+            - input_boolean.mode_absent
+      style: --popup-background-color:#17181d;--ha-card-background:#1c1d22;--card-background-color:#1c1d22;--primary-text-color:#f1f1f1;--secondary-text-color:#9a9ba3;--ha-dialog-surface-background:#17181d;--mdc-theme-surface:#17181d;
+hold_action:
+  action: more-info

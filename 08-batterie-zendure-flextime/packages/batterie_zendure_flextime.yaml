@@ -1,0 +1,135 @@
+# Pilotage d'une batterie Zendure SolarFlow 2400 AC+ selon le tarif ENGIE Flextime (Belgique).
+# Nécessite : intégration « Zendure Ha » (Marketplace) en local, compteur P1 HomeWizard, Solcast,
+# le capteur sensor.tranche_engie du dossier 02. À ADAPTER : entités P1 / Tesla / Solcast, capacité (5,28 kWh).
+input_boolean:
+  batterie_pilotage_flextime:
+    name: Batterie pilotage Flextime
+    icon: mdi:home-battery-outline
+template:
+- sensor:
+  - name: P1 pour batterie
+    unique_id: p1_pour_batterie
+    icon: mdi:transmission-tower
+    unit_of_measurement: W
+    device_class: power
+    state_class: measurement
+    availability: '{{ states(''sensor.p1_meter_puissance'') | is_number }}'
+    state: |-
+      {# l'intégration Zendure vise 0 W sur ce capteur -> elle vise −5 W au vrai compteur #}
+      {{ (states('sensor.p1_meter_puissance') | float(0) + 5) | round(0) }}
+  - name: Batterie maison puissance
+    unique_id: batterie_maison_puissance
+    icon: mdi:home-battery
+    unit_of_measurement: W
+    device_class: power
+    state_class: measurement
+    state: |-
+      {# + = la batterie fournit la maison, − = elle se charge #}
+      {% set o = states('sensor.solarflow_2400_ac_plus_output_home_power') | float(0) %}
+      {% set i = states('sensor.solarflow_2400_ac_plus_grid_input_power') | float(0) %}
+      {{ (o - i) | round(0) }}
+automation:
+- id: batterie_pilotage_flextime
+  alias: Batterie - pilotage Flextime (Zendure)
+  description: 'Pilote une Zendure SolarFlow 2400 AC+ (5,28 kWh) selon le tarif ENGIE Flextime. Interrupteur coupé
+    = mode « smart » simple (suit le P1). Tesla qui charge vraiment (> 1 kW à la borne) -> smart_charging (jamais
+    de décharge vers la voiture). Nuits de semaine 1h-7h (super creuses) -> charge réseau (mode manual, puissance
+    négative) jusqu''à une cible = capacité − surplus solaire attendu × 0,9 (min 20 %), à la puissance juste suffisante
+    pour finir vers 7h, sans dépasser le pic capacitaire du mois. Autres super creuses -> smart_charging. Creuses
+    de semaine 11h-17h -> smart_charging (garder pour 17h-22h). Creuses du soir : vider jusqu''à 10 %. Sinon ->
+    smart.'
+  mode: single
+  max_exceeded: silent
+  triggers:
+  - trigger: time_pattern
+    minutes: /1
+    id: tick
+  - trigger: state
+    entity_id:
+    - sensor.tranche_engie
+    - binary_sensor.tesla_wall_connector_contacteur_ferme
+    id: tick
+  - trigger: state
+    entity_id: input_boolean.batterie_pilotage_flextime
+    to: 'on'
+    id: tick
+  - trigger: state
+    entity_id: input_boolean.batterie_pilotage_flextime
+    to: 'off'
+    id: coupe
+  conditions:
+  - condition: template
+    value_template: '{{ states(''sensor.solarflow_2400_ac_plus_electric_level'') | is_number }}'
+  actions:
+  - choose:
+    - conditions:
+      - condition: trigger
+        id: coupe
+      sequence:
+      - action: select.select_option
+        target:
+          entity_id: select.zendure_manager_operation
+        data:
+          option: smart
+    - conditions:
+      - condition: state
+        entity_id: input_boolean.batterie_pilotage_flextime
+        state: 'on'
+      sequence:
+      - variables:
+          capacite_kwh: 5.28
+          base: '{{ states(''sensor.p1_meter_puissance'') | float(0) + states(''sensor.batterie_maison_puissance'')
+            | float(0) }}'
+          h: '{{ now().hour }}'
+          wd: '{{ now().weekday() }}'
+          heures: '{{ [((today_at(''07:00'') - now()).total_seconds() / 3600), 0.25] | max }}'
+          seuil: '{{ ([states(''sensor.p1_meter_demande_de_pointe_du_mois_en_cours'') | float(0), 2500] | max) *
+            0.95 }}'
+          soc: '{{ states(''sensor.solarflow_2400_ac_plus_electric_level'') | float(0) }}'
+          surplus: |-
+            {# kWh de surplus solaire attendu aujourd'hui. Version simple : Solcast × 0,85 − 2,5 kWh (consommation de jour).
+               Chez nous : un capteur « appris » (rapport mesuré surplus / Solcast) le remplace s'il existe. #}
+            {% set s = states('sensor.surplus_solaire_attendu') %}
+            {{ s | float(0) if s | is_number else ([0, states('sensor.solcast_pv_forecast_previsions_pour_aujourd_hui') | float(0) * 0.85 - 2.5] | max) }}
+          tesla: '{{ states(''sensor.tesla_wall_connector_puissance_totale'') | float(0) > 1 }}'
+          tr: '{{ states(''sensor.tranche_engie'') }}'
+      - variables:
+          cible: '{% set kwh = capacite_kwh - surplus | float(0) * 0.9 %}{{ [20, [100, (kwh / capacite_kwh * 100)
+            | round(0)] | min] | max }}'
+      - variables:
+          pcharge: |-
+            {% set besoin = (cible | float(0) - soc | float(0)) / 100 * capacite_kwh * 1000 / (heures | float(1)) / 0.95 * 1.15 %}
+            {{ [2400, [0, seuil | float(0) - base | float(0) - 200] | max, [300, besoin] | max] | min | round(0) }}
+      - variables:
+          voulu: |-
+            {% if tesla %}smart_charging
+            {% elif wd | int < 5 and 1 <= h | int < 7 and soc | float(0) < cible | float(0) - 1 and pcharge | float(0) >= 100 %}manual
+            {% elif tr == 'superoffpeak' %}smart_charging
+            {% elif tr == 'offpeak' and wd | int < 5 and 11 <= h | int < 17 %}smart_charging
+            {% elif tr == 'offpeak' and (h | int >= 22 or h | int < 1) and soc | float(0) <= 10 %}smart_charging
+            {% else %}smart{% endif %}
+      - if:
+        - condition: template
+          value_template: '{{ voulu == ''manual'' and ((states(''number.zendure_manager_manual_power'') | float(0))
+            + pcharge | float(0)) | abs > 100 }}'
+        then:
+        - action: number.set_value
+          target:
+            entity_id: number.zendure_manager_manual_power
+          data:
+            value: '{{ - (pcharge | float(0)) }}'
+      - if:
+        - condition: template
+          value_template: '{{ states(''select.zendure_manager_operation'') != voulu }}'
+        then:
+        - action: select.select_option
+          target:
+            entity_id: select.zendure_manager_operation
+          data:
+            option: '{{ voulu }}'
+        - action: logbook.log
+          data:
+            name: Batterie Flextime
+            entity_id: select.zendure_manager_operation
+            message: mode {{ voulu }}{{ ' (charge réseau ' ~ pcharge ~ ' W, cible ' ~ cible ~ ' %)' if voulu ==
+              'manual' else '' }} — {{ tr }}, {{ soc | float(0) | round(0) }} %
