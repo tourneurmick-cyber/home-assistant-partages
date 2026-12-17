@@ -1,6 +1,6 @@
 # Home Assistant – partages d'une maison belge
 
-Huit réalisations Home Assistant testées en conditions réelles (Belgique, novembre–décembre 2026), partagées telles quelles pour aider d'autres utilisateurs.
+Neuf réalisations Home Assistant testées en conditions réelles (Belgique, novembre–décembre 2026), partagées telles quelles pour aider d'autres utilisateurs.
 
 | Dossier | Contenu |
 |---|---|
@@ -12,6 +12,7 @@ Huit réalisations Home Assistant testées en conditions réelles (Belgique, nov
 | [`06-alarmo-fenetre-et-armement`](06-alarmo-fenetre-et-armement) | Fenêtre **Alarme** complète autour de **alarmo-card** (détecteurs, Frigate, fumée, caméras, actions, journal) et automatisation qui **refuse le mode Nuit** si une porte est ouverte. Avec le piège du code `[[[ ]]]` dans les fenêtres Browser Mod. |
 | [`07-chauffage-relance-gps-waze`](07-chauffage-relance-gps-waze) | **Relance anticipée du chauffage** au retour d'absence : destination GPS de la **Tesla** et temps de route **Waze** comparés au temps de chauffe estimé, sans se faire piéger par les arrêts Superchargeur. |
 | [`08-batterie-zendure-flextime`](08-batterie-zendure-flextime) | Pilotage d'une vraie **Zendure SolarFlow 2400 AC+** selon **ENGIE Flextime** : recharge de nuit juste suffisante selon le solaire attendu, respect du tarif capacitaire, consigne −5 W. |
+| [`09-chauffage-par-piece-selon-reveil`](09-chauffage-par-piece-selon-reveil) | **Chauffage pièce par pièce piloté par les réveils Sonos** : chaque pièce calcule son heure de départ d'après sa **vitesse de chauffe apprise** chaque matin, pour être à température au lever (salon, salle de bain, chambres, entrée), plus un horaire d'après-midi « chaud au bon moment ». |
 
 ## Installation
 
@@ -34,4 +35,4 @@ Chaque dossier contient un fichier *package* Home Assistant (`packages/*.yaml`) 
 
 ---
 
-*English summary: eight tested Home Assistant packages from a Belgian home — Vaillant eBUS hot-water schedule alongside a Tado 24V thermostat, a virtual home battery simulator for the Belgian ENGIE Flextime tariff, keeping an Echo Show 15 dashboard always on, LFP-friendly Tesla charge limits, a reusable notify script and Belgian public-holiday Jinja macros, an Alarmo popup with arm-blocking, early heating restart from Tesla GPS destination and Waze travel time, and a Zendure SolarFlow battery driven by the Flextime tariff. Comments and docs are in French.*
+*English summary: nine tested Home Assistant packages from a Belgian home — Vaillant eBUS hot-water schedule alongside a Tado 24V thermostat, a virtual home battery simulator for the Belgian ENGIE Flextime tariff, keeping an Echo Show 15 dashboard always on, LFP-friendly Tesla charge limits, a reusable notify script and Belgian public-holiday Jinja macros, an Alarmo popup with arm-blocking, early heating restart from Tesla GPS destination and Waze travel time, and a Zendure SolarFlow battery driven by the Flextime tariff, and per-room heating driven by Sonos alarms with a learned warm-up speed for each room. Comments and docs are in French.*

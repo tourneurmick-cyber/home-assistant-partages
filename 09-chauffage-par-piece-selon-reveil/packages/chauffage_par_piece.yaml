@@ -1,0 +1,292 @@
+# Chauffage pièce par pièce selon le réveil, avec vitesse de chauffe apprise.
+# Testé en Belgique, décembre 2026 : thermostat principal dans le salon + vannes thermostatiques par pièce.
+# Prérequis : le dossier 05 (custom_templates/jours_feries.jinja) pour les jours fériés belges.
+# Tout ce qui est marqué « À ADAPTER » doit être remplacé par vos entités.
+
+input_boolean:
+  conges:
+    name: Congés
+    icon: mdi:beach
+  reveil_exceptionnel_actif:
+    name: Réveil exceptionnel actif
+    icon: mdi:alarm-plus
+
+input_datetime:
+  reveil_exceptionnel:
+    name: Réveil exceptionnel
+    has_date: true
+    has_time: true
+
+template:
+  # Jour de repos : samedi, dimanche, férié ou congés.
+  - binary_sensor:
+      - name: Jour de repos
+        unique_id: jour_de_repos
+        icon: mdi:sofa
+        state: >-
+          {% from 'jours_feries.jinja' import est_ferie %}
+          {{ now().weekday() >= 5 or is_state('input_boolean.conges', 'on') or est_ferie(now().date() | string) | bool }}
+
+  # Premier réveil du prochain matin (avant midi = aujourd'hui, après midi = demain) :
+  #   1) réveil exceptionnel (même en congés) ; 2) sinon réveil Sonos d'une pièce « chambre » ;
+  #   3) sinon réveil Sonos du « salon » ; 4) sinon aucun (congés, absence, férié) -> programme de repos.
+  # Les réveils sont lus dans les switch.sonos_alarm_* (attributs time / recurrence) ; la pièce = la zone (area) du switch.
+  - sensor:
+      - name: Premier réveil
+        unique_id: premier_reveil
+        icon: mdi:alarm
+        device_class: timestamp
+        state: >-
+          {% set d = (now() if now().hour < 12 else now() + timedelta(days=1)).date() %}
+          {% set sd = ((d.weekday() + 1) % 7) | string %}
+          {% from 'jours_feries.jinja' import est_ferie %}{% set ferie = est_ferie(d | string) | bool %}
+          {% set actifs = is_state('input_boolean.mode_absent', 'off') and is_state('input_boolean.conges', 'off') and not ferie %}
+          {% set ex = states('input_datetime.reveil_exceptionnel') %}
+          {% set ns = namespace(ch=[], sa=[]) %}
+          {% for s in states.switch | selectattr('entity_id', 'search', '^switch\.sonos_alarm_') %}
+          {% set r = s.attributes.recurrence | default('') %}
+          {% if r == 'DAILY' or (r == 'WEEKDAYS' and d.weekday() < 5) or (r == 'WEEKENDS' and d.weekday() >= 5) or (r.startswith('ON_') and sd in r[3:]) %}
+          {% if area_id(s.entity_id) == 'chambre' %}{% set ns.ch = ns.ch + [s.attributes.time[:5]] %}{% elif area_id(s.entity_id) == 'salon' %}{% set ns.sa = ns.sa + [s.attributes.time[:5]] %}{% endif %}
+          {% endif %}
+          {% endfor %}
+          {% if is_state('input_boolean.reveil_exceptionnel_actif', 'on') and ex[:10] == d | string %}{% set hr = ex[11:16] %}
+          {% elif actifs and ns.ch %}{% set hr = (ns.ch | sort)[0] %}
+          {% elif actifs and ns.sa %}{% set hr = (ns.sa | sort)[0] %}
+          {% else %}{% set hr = '' %}{% endif %}
+          {{ (d | string ~ ' ' ~ hr) | as_datetime | as_local if hr else none }}
+        attributes:
+          # Réveil d'AUJOURD'HUI (HH:MM), gardé toute la journée : c'est lui que les automatisations utilisent.
+          aujourdhui: >-
+            {% set d = now().date() %}
+            {% set sd = ((d.weekday() + 1) % 7) | string %}
+            {% from 'jours_feries.jinja' import est_ferie %}{% set ferie = est_ferie(d | string) | bool %}
+            {% set actifs = is_state('input_boolean.mode_absent', 'off') and is_state('input_boolean.conges', 'off') and not ferie %}
+            {% set ex = states('input_datetime.reveil_exceptionnel') %}
+            {% set ns = namespace(ch=[], sa=[]) %}
+            {% for s in states.switch | selectattr('entity_id', 'search', '^switch\.sonos_alarm_') %}
+            {% set r = s.attributes.recurrence | default('') %}
+            {% if r == 'DAILY' or (r == 'WEEKDAYS' and d.weekday() < 5) or (r == 'WEEKENDS' and d.weekday() >= 5) or (r.startswith('ON_') and sd in r[3:]) %}
+            {% if area_id(s.entity_id) == 'chambre' %}{% set ns.ch = ns.ch + [s.attributes.time[:5]] %}{% elif area_id(s.entity_id) == 'salon' %}{% set ns.sa = ns.sa + [s.attributes.time[:5]] %}{% endif %}
+            {% endif %}
+            {% endfor %}
+            {% if is_state('input_boolean.reveil_exceptionnel_actif', 'on') and ex[:10] == d | string %}{% set hr = ex[11:16] %}
+            {% elif actifs and ns.ch %}{% set hr = (ns.ch | sort)[0] %}
+            {% elif actifs and ns.sa %}{% set hr = (ns.sa | sort)[0] %}
+            {% else %}{% set hr = '' %}{% endif %}
+            {{ hr if hr else none }}
+
+  # Départ du salon (thermostat principal) : réveil − (20 min + 60 × (19,5 − salon) / vitesse), borné 20-150 min.
+  # Vitesse apprise (capteur Chauffe pièces ci-dessous), sinon estimée d'après la température extérieure.
+  # L'heure est figée une fois passée (sinon elle reculerait pendant la chauffe).
+  - sensor:
+      - name: Départ chauffe
+        unique_id: depart_chauffe
+        icon: mdi:radiator
+        device_class: timestamp
+        state: >-
+          {% set fige = this.state if this.state not in ['unknown', 'unavailable', 'none', None, ''] else none %}
+          {% set rv = states('sensor.premier_reveil') %}
+          {% if fige and as_datetime(fige) <= now() and rv not in ['unknown', 'unavailable'] and as_datetime(rv) > as_datetime(fige) %}{{ fige }}
+          {% elif rv in ['unknown', 'unavailable', 'none', ''] %}{{ none }}
+          {% else %}
+          {% set t0 = states('sensor.temperature_salon') | float(19) %}{# À ADAPTER #}
+          {% set ext = states('sensor.temperature_exterieure') | float(5) %}{# À ADAPTER #}
+          {% set vl = (state_attr('sensor.chauffe_pieces', 'vitesses') or {}).get('salon') %}
+          {% set v = (vl[0] | float(0.9)) if vl else ([[0.8 + 0.03 * ext, 0.5] | max, 1.3] | min) %}
+          {% set v = [[v, 0.3] | max, 4] | min %}
+          {% set av = [[20 + 60 * ([19.5 - t0, 0] | max) / v, 20] | max, 150] | min %}
+          {{ (as_datetime(rv) - timedelta(minutes=av | round(0))).isoformat() }}
+          {% endif %}
+        attributes:
+          aujourdhui: >-
+            {% set rj = state_attr('sensor.premier_reveil', 'aujourdhui') %}
+            {% set s = this.state if this.state not in ['unknown', 'unavailable', 'none', None, ''] else none %}
+            {% if not rj %}{{ none }}
+            {% elif s and (as_datetime(s) | as_local).date() == now().date() %}{{ (as_datetime(s) | as_local).strftime('%H:%M') }}
+            {% else %}{% set t = (rj[:2] | int) * 60 + (rj[3:5] | int) - 100 %}{{ '%02d:%02d' % (t // 60, t % 60) if t >= 0 else '00:00' }}{% endif %}
+
+  # Départ PAR PIÈCE + apprentissage de la vitesse de chauffe de chaque pièce.
+  # Pièce : [capteur de température, cible au réveil, vitesse de départ en °C/h, avance maximale en minutes].
+  # departs : réveil − (10 min + 60 × (cible − T°) / vitesse), borné 15 min - avance max, figé une fois passé.
+  # mesures : [heure départ, T° départ, heure fin, T° fin] ; fin = cible atteinte, réveil + 30 min ou 4 h.
+  # vitesses : moyenne glissante 70 % ancienne + 30 % mesure du jour, une fois par matin.
+  # Chambres des enfants : avance 150 min seulement s'ils dorment à la maison, sinon 60 (internat, nuit dehors…).
+  - trigger:
+      - trigger: time_pattern
+        minutes: "/1"
+      - trigger: homeassistant
+        event: start
+    sensor:
+      - name: Chauffe pièces
+        unique_id: chauffe_pieces
+        icon: mdi:radiator
+        state: "{{ (this.attributes.get('departs') or {}).get('salle_de_bain') or 'aucun' }}"
+        attributes:
+          vitesses: >-
+            {% set R = {'salon': ['sensor.temperature_salon', 19.5, 0.9], 'salle_de_bain': ['sensor.temperature_salle_de_bain', 20.5, 1.5], 'chambre_parents': ['sensor.vanne_chambre_parents_temperature', 18, 1.0], 'chambre_enfant_1': ['sensor.vanne_chambre_enfant_1_temperature', 18, 1.0], 'chambre_enfant_2': ['sensor.vanne_chambre_enfant_2_temperature', 18, 1.0], 'entree': ['sensor.vanne_entree_temperature', 18, 1.0]} %}
+            {% set today = now().date() | string %}
+            {% set old = this.attributes.get('vitesses') or {} %}
+            {% set ms = this.attributes.get('mesures') or {} %}{% set ms = ms if ms.get('j') == today else {} %}
+            {% set ns = namespace(p=[]) %}
+            {% for k, r in R.items() %}
+            {% set cur = old.get(k) or [r[2], ''] %}
+            {% set m = ms.get(k) %}
+            {% if m and m | length == 4 and cur[1] != today %}
+            {% set dT = m[3] - m[1] %}{% set dt = (m[2] - m[0]) / 3600 %}
+            {% if dT >= 0.3 and dt >= 0.2 %}{% set mes = [[dT / dt, 0.3] | max, 4] | min %}{% set cur = [(0.7 * cur[0] + 0.3 * mes) | round(2), today] %}
+            {% else %}{% set cur = [cur[0], today] %}{% endif %}
+            {% endif %}
+            {% set ns.p = ns.p + [(k, cur)] %}
+            {% endfor %}
+            {{ dict(ns.p) }}
+          departs: >-
+            {% set R = {'salle_de_bain': ['sensor.temperature_salle_de_bain', 20.5, 1.5, 150], 'chambre_parents': ['sensor.vanne_chambre_parents_temperature', 18, 1.0, 150], 'chambre_enfant_1': ['sensor.vanne_chambre_enfant_1_temperature', 18, 1.0, 150 if is_state('person.enfant_1', 'home') else 60], 'chambre_enfant_2': ['sensor.vanne_chambre_enfant_2_temperature', 18, 1.0, 150 if is_state('person.enfant_2', 'home') else 60], 'entree': ['sensor.vanne_entree_temperature', 18, 1.0, 60]} %}
+            {% set today = now().date() | string %}{% set hm = now().strftime('%H:%M') %}
+            {% set old = this.attributes.get('departs') or {} %}{% set old = old if old.get('j') == today else {} %}
+            {% set vv = this.attributes.get('vitesses') or {} %}
+            {% set rj = state_attr('sensor.premier_reveil', 'aujourdhui') %}
+            {% set ns = namespace(p=[('j', today), ('salon', state_attr('sensor.depart_chauffe', 'aujourdhui'))]) %}
+            {% if rj %}{% set r0 = (rj[:2] | int) * 60 + (rj[3:5] | int) %}
+            {% for k, r in R.items() %}
+            {% if old.get(k) and old[k] <= hm %}{% set x = old[k] %}
+            {% else %}{% set T = states(r[0]) | float(r[1]) %}{% set v = (vv.get(k) or [r[2]])[0] | float(r[2]) %}
+            {% set av = (([[10 + 60 * ([r[1] - T, 0] | max) / v, 15] | max, r[3]] | min) | round(0)) | int %}
+            {% set t = r0 - av %}{% set x = '%02d:%02d' % (t // 60, t % 60) if t >= 0 else '00:00' %}{% endif %}
+            {% set ns.p = ns.p + [(k, x)] %}
+            {% endfor %}{% endif %}
+            {{ dict(ns.p) }}
+          mesures: >-
+            {% set R = {'salon': ['sensor.temperature_salon', 19.5], 'salle_de_bain': ['sensor.temperature_salle_de_bain', 20.5], 'chambre_parents': ['sensor.vanne_chambre_parents_temperature', 18], 'chambre_enfant_1': ['sensor.vanne_chambre_enfant_1_temperature', 18], 'chambre_enfant_2': ['sensor.vanne_chambre_enfant_2_temperature', 18], 'entree': ['sensor.vanne_entree_temperature', 18]} %}
+            {% set today = now().date() | string %}{% set hm = now().strftime('%H:%M') %}{% set ts = now().timestamp() | int %}
+            {% set old = this.attributes.get('mesures') or {} %}{% set old = old if old.get('j') == today else {} %}
+            {% set dp = this.attributes.get('departs') or {} %}{% set dp = dp if dp.get('j') == today else {} %}
+            {% set rj = state_attr('sensor.premier_reveil', 'aujourdhui') %}
+            {% if rj %}{% set f = (rj[:2] | int) * 60 + (rj[3:5] | int) + 30 %}{% set fin = '%02d:%02d' % (f // 60, f % 60) %}{% else %}{% set fin = '11:00' %}{% endif %}
+            {% set ns = namespace(p=[('j', today)]) %}
+            {% for k, r in R.items() %}
+            {% set m = old.get(k) %}
+            {% if has_value(r[0]) %}{% set T = states(r[0]) | float %}
+            {% if not m and dp.get(k) and dp[k] <= hm < '11:00' and rj %}{% set m = [ts, T] %}
+            {% elif m and m | length == 2 and (T >= r[1] or hm >= fin or ts - m[0] > 14400) %}{% set m = [m[0], m[1], ts, T] %}{% endif %}
+            {% endif %}
+            {% if m %}{% set ns.p = ns.p + [(k, m)] %}{% endif %}
+            {% endfor %}
+            {{ dict(ns.p) }}
+
+script:
+  # Consigne du thermostat du salon selon l'heure.
+  # Avec réveil : 20 °C du départ calculé au réveil + 40 min, puis
+  #   jour de travail : 18 °C, 14h00 19,5 °C (atteint vers 15h30-16h), 18h00 20 °C, 22h30 17,5 °C ;
+  #   jour de repos   : 19 °C, 18h00 20 °C, 22h30 17,5 °C.
+  # Sans réveil : 7h30 20 °C, 9h00 19 °C, 18h00 20 °C, 22h30 17,5 °C.
+  chauffage_consigne_du_moment:
+    alias: Chauffage - consigne du moment
+    mode: single
+    variables:
+      thermostat: climate.thermostat  # À ADAPTER
+      programme_repos: [["07:30", 20], ["09:00", 19], ["18:00", 20], ["22:30", 17.5]]
+    sequence:
+      - variables:
+          consigne: >-
+            {% set rj = state_attr('sensor.premier_reveil', 'aujourdhui') %}
+            {% set dj = state_attr('sensor.depart_chauffe', 'aujourdhui') %}
+            {% set repos = is_state('binary_sensor.jour_de_repos', 'on') %}
+            {% if rj and dj %}
+            {% set t = (rj[:2] | int) * 60 + (rj[3:5] | int) + 40 %}{% set fin = '%02d:%02d' % (t // 60, t % 60) %}
+            {% set prog = ([[dj, 20], [fin, 19 if repos else 18]] + ([['18:00', 20], ['22:30', 17.5]] if repos else [['14:00', 19.5], ['18:00', 20], ['22:30', 17.5]])) | sort %}
+            {% else %}{% set prog = programme_repos %}{% endif %}
+            {% set hm = now().strftime('%H:%M') %}{% set ns = namespace(t=17.5) %}
+            {% for c in prog if c[0] <= hm %}{% set ns.t = c[1] %}{% endfor %}
+            {{ ns.t }}
+      - action: climate.set_temperature
+        target:
+          entity_id: "{{ thermostat }}"
+        data:
+          temperature: "{{ consigne | float(20) }}"
+
+automation:
+  - id: chauffage_declenchement_partage
+    alias: Chauffage - déclenchement
+    description: Applique la consigne du salon aux changements du programme, quand quelqu'un est à la maison.
+    mode: restart
+    triggers:
+      - trigger: time
+        at: ["07:30:00", "09:00:00", "14:00:00", "18:00:00", "22:30:00"]
+      - trigger: template
+        value_template: >-
+          {% set d = state_attr('sensor.depart_chauffe', 'aujourdhui') %}
+          {{ d is not none and state_attr('sensor.premier_reveil', 'aujourdhui') is not none and now().hour < 12 and now().strftime('%H:%M') >= d }}
+      - trigger: template
+        value_template: >-
+          {% set r = state_attr('sensor.premier_reveil', 'aujourdhui') %}
+          {% if r %}{% set t = (r[:2] | int) * 60 + (r[3:5] | int) + 40 %}{{ now().strftime('%H:%M') >= '%02d:%02d' % (t // 60, t % 60) }}{% else %}false{% endif %}
+      - trigger: state
+        entity_id: sensor.premier_reveil
+        attribute: aujourdhui
+      - trigger: state
+        entity_id: binary_sensor.jour_de_repos
+      - trigger: homeassistant
+        event: start
+    conditions:
+      - condition: state
+        entity_id: binary_sensor.quelqu_un_a_la_maison  # À ADAPTER
+        state: "on"
+    actions:
+      - action: script.chauffage_consigne_du_moment
+
+  # Vannes des pièces (version simplifiée : sans détection de fenêtre ouverte ni retour d'absence).
+  # Salle de bain : 21 °C de son départ au réveil + 30 min ; l'après-midi 19,5 °C 14h00-15h30 puis 21 °C 15h30-18h30
+  #   (20,5-21 °C pour 17h au plus tard) ; 18 °C la journée, 17,5 °C la nuit.
+  # Chambres : 18 °C de leur départ au réveil + 40 min, et 18h00-22h30. Entrée : 18 °C le matin et 15h00-20h00.
+  - id: chauffage_vannes_partage
+    alias: Chauffage - vannes des pièces
+    mode: restart
+    triggers:
+      - trigger: time_pattern
+        minutes: "/5"
+      - trigger: state
+        entity_id: sensor.premier_reveil
+        attribute: aujourdhui
+      - trigger: homeassistant
+        event: start
+    conditions:
+      - condition: state
+        entity_id: binary_sensor.quelqu_un_a_la_maison  # À ADAPTER
+        state: "on"
+    actions:
+      - variables:
+          hm: "{{ now().strftime('%H:%M') }}"
+          rj: "{{ state_attr('sensor.premier_reveil', 'aujourdhui') or '' }}"
+          dp: "{% set d = state_attr('sensor.chauffe_pieces', 'departs') or {} %}{{ d if d.get('j') == (now().date() | string) else {} }}"
+      - variables:
+          r0: "{{ ((rj[:2] | int) * 60 + (rj[3:5] | int)) if rj else -1 }}"
+          fin_sdb: "{% if rj %}{% set t = r0 + 30 %}{{ '%02d:%02d' % (t // 60, t % 60) }}{% else %}09:00{% endif %}"
+          fin_ch: "{% if rj %}{% set t = r0 + 40 %}{{ '%02d:%02d' % (t // 60, t % 60) }}{% else %}09:00{% endif %}"
+      - variables:
+          c_sdb: >-
+            {% set d0 = dp.get('salle_de_bain') or '07:30' %}
+            {% if (d0 <= hm < fin_sdb) or ('15:30' <= hm < '18:30') %}21
+            {% elif '14:00' <= hm < '15:30' %}19.5
+            {% elif hm >= '22:30' or hm < d0 %}17.5{% else %}18{% endif %}
+          cibles: >-
+            {% set ns = namespace(l=[]) %}
+            {% for k in ['chambre_parents', 'chambre_enfant_1', 'chambre_enfant_2', 'entree'] %}
+            {% set d0 = dp.get(k) or '07:30' %}
+            {% set matin = d0 <= hm < fin_ch and (rj != '' or k != 'entree') %}
+            {% set soir = ('15:00' <= hm < '20:00') if k == 'entree' else ('18:00' <= hm < '22:30') %}
+            {% set ns.l = ns.l + [{'v': 'climate.vanne_' ~ k, 'c': 18 if (matin or soir) else 15}] %}
+            {% endfor %}
+            {{ ns.l + [{'v': 'climate.vanne_salle_de_bain', 'c': c_sdb | float}] }}
+      - repeat:
+          for_each: "{{ cibles }}"
+          sequence:
+            - if:
+                - condition: template
+                  value_template: "{{ ((state_attr(repeat.item.v, 'temperature') | float(0)) - repeat.item.c) | abs >= 0.1 }}"
+              then:
+                - action: climate.set_temperature
+                  continue_on_error: true
+                  target:
+                    entity_id: "{{ repeat.item.v }}"
+                  data:
+                    temperature: "{{ repeat.item.c }}"
