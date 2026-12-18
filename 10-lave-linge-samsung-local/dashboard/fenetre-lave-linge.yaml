@@ -140,6 +140,31 @@ button_card_templates:
       card:
         - display: "[[[ return (entity.attributes.options || [])[variables.i] ? 'block' : 'none'; ]]]"
 
+  # Nombre de rinçages : même principe que la température (options "0" à "3" chez nous).
+  ll_rinc:
+    template: ll_case
+    entity: select.samsung_washer_tp6x_ww6500_nombre_de_rincages
+    icon: mdi:water-sync
+    name: >-
+      [[[ const o = (entity.attributes.options || [])[variables.i]; if (o === undefined) return '';
+      const n = Number(o); return isNaN(n) ? o : n === 0 ? 'Aucun' : n + (n > 1 ? ' rinçages' : ' rinçage'); ]]]
+    variables:
+      i: 0
+      sel: "[[[ const o = (entity.attributes.options || [])[variables.i]; return o !== undefined && entity.state === o; ]]]"
+      c1: "#00b09b"
+      c2: "#96c93d"
+      g: true
+    tap_action:
+      action: perform-action
+      perform_action: select.select_option
+      target:
+        entity_id: select.samsung_washer_tp6x_ww6500_nombre_de_rincages
+      data:
+        option: "[[[ return (entity.attributes.options || [])[variables.i]; ]]]"
+    styles:
+      card:
+        - display: "[[[ return (entity.attributes.options || [])[variables.i] === undefined ? 'none' : 'block'; ]]]"
+
   ll_auto:
     template: ll_case
     entity: input_boolean.lave_linge_lancement_auto
@@ -239,7 +264,7 @@ button_card_templates:
 
 # ----------------------------------------------------------------------------------------------
 # À mettre sur la tuile du lave-linge (une custom:button-card). Aucun [[[ ]]] ici, voir le piège en haut.
-# Sur téléphone : rayon 22 px, pas de min-width, Programme sur 2 colonnes, Température/Essorage sur 3.
+# Sur téléphone : rayon 22 px, pas de min-width, Programme sur 2 colonnes, Température/Rinçages/Essorage sur 3.
 tap_action:
   action: fire-dom-event
   browser_mod:
@@ -326,6 +351,18 @@ tap_action:
               - {type: custom:button-card, template: ll_temp, variables: {i: 3}}
               - {type: custom:button-card, template: ll_temp, variables: {i: 4}}
               - {type: custom:button-card, template: ll_temp, variables: {i: 5}}
+
+          - {type: custom:button-card, template: ll_rubrique, name: Rinçages}
+          - type: grid
+            columns: 6
+            square: false
+            cards:
+              - {type: custom:button-card, template: ll_rinc, variables: {i: 0}}
+              - {type: custom:button-card, template: ll_rinc, variables: {i: 1}}
+              - {type: custom:button-card, template: ll_rinc, variables: {i: 2}}
+              - {type: custom:button-card, template: ll_rinc, variables: {i: 3}}
+              - {type: custom:button-card, template: ll_rinc, variables: {i: 4}}
+              - {type: custom:button-card, template: ll_rinc, variables: {i: 5}}
 
           - {type: custom:button-card, template: ll_rubrique, name: Essorage}
           - type: grid

@@ -2,14 +2,14 @@
 
 Depuis le **15 décembre 2026**, Samsung fait **payer l'accès à l'API SmartThings**, même pour Home Assistant : sans abonnement, l'intégration SmartThings tombe en « API quota exceeded » et le lave-linge apparaît « arrêté » ou indisponible.
 
-La solution utilisée ici : **[LocalThings](https://github.com/mbillow/localthings)** (HACS), qui parle **directement à la machine sur le réseau local**, sans cloud. On y gagne même par rapport à SmartThings : on peut **choisir le programme, la température et l'essorage, et lancer la machine** depuis Home Assistant.
+La solution utilisée ici : **[LocalThings](https://github.com/mbillow/localthings)** (HACS), qui parle **directement à la machine sur le réseau local**, sans cloud. On y gagne même par rapport à SmartThings : on peut **choisir le programme, la température, le nombre de rinçages et l'essorage, et lancer la machine** depuis Home Assistant.
 
 ## Ce que contient ce dossier
 
 | Fichier | Contenu |
 |---|---|
 | [`packages/lave_linge_samsung_local.yaml`](packages/lave_linge_samsung_local.yaml) | Interrupteur « lancement auto », capteur **programme en clair**, automatisation de **lancement automatique** (maison vide en journée ou 22h), **annonce de fin**, et une estimation de consommation Powercalc (en commentaire). |
-| [`dashboard/fenetre-lave-linge.yaml`](dashboard/fenetre-lave-linge.yaml) | Une **fenêtre Browser Mod** ouverte en touchant la tuile du lave-linge : lave-linge dessiné et animé, état, programme, heure de fin, avancement, boutons Démarrer / Pause / Arrêter, choix du programme, de la température et de l'essorage, armement du lancement auto. |
+| [`dashboard/fenetre-lave-linge.yaml`](dashboard/fenetre-lave-linge.yaml) | Une **fenêtre Browser Mod** ouverte en touchant la tuile du lave-linge : lave-linge dessiné et animé, état, programme, heure de fin, avancement, boutons Démarrer / Pause / Arrêter, choix du programme, de la température, du nombre de rinçages et de l'essorage, armement du lancement auto. |
 
 ## Installer LocalThings (lave-linge « ancienne génération »)
 
@@ -35,6 +35,8 @@ Sur ce modèle, LocalThings affiche les programmes en **codes** (`5b`, `5d`, `66
 | 67 | Synthétiques | 68 | Coton Éco |
 
 Essorage : `rinse_hold` (arrêt cuve pleine), `no_spin`, `400` à `1400`.
+
+Rinçages : `0` à `3` (entité `select.…_nombre_de_rincages`).
 
 ## Le lancement automatique
 
@@ -64,4 +66,4 @@ Une tuile `custom:button-card` qui ouvre une fenêtre **calcule elle-même tous 
 - Le **préfixe des entités** LocalThings (`samsung_washer_tp6x_ww6500_`), qui dépend du modèle.
 - `notify.mobile_app_mon_gsm`, `binary_sensor.quelqu_un_a_la_maison` (présence), l'heure des heures creuses (22h).
 - `sensor.lave_linge_power` dans l'en-tête de la fenêtre (mesure réelle ou estimation Powercalc).
-- Sur **téléphone** : rayon 22 px, pas de largeur minimale, programmes sur 2 colonnes, température et essorage sur 3, et en-tête en une colonne (voir les commentaires du fichier).
+- Sur **téléphone** : rayon 22 px, pas de largeur minimale, programmes sur 2 colonnes, température, rinçages et essorage sur 3, et en-tête en une colonne (voir les commentaires du fichier).
