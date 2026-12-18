@@ -1,0 +1,348 @@
+# Fenêtre (popup Browser Mod) de commande du lave-linge, ouverte en touchant la tuile du lave-linge.
+# Prérequis (HACS) : button-card, Browser Mod, vertical-stack-in-card, card-mod.
+#
+# PIÈGE IMPORTANT : une tuile custom:button-card qui ouvre une popup (tap_action fire-dom-event)
+# évalue ELLE-MÊME tous les codes [[[ ... ]]] écrits en ligne dans le contenu de la popup, avec SA
+# propre entité, au moment du clic. Résultat : valeurs fausses et figées (chez nous, la rubrique
+# Température affichait « idle / active / pause », les états de la machine).
+# => Aucun [[[ ]]] directement dans la popup : tout le code est rangé dans des modèles (ci-dessous).
+#
+# 1) Coller ces modèles dans la configuration brute du tableau, sous « button_card_templates: ».
+# 2) Mettre le « tap_action » plus bas sur votre tuile du lave-linge.
+# Préfixe des entités : samsung_washer_tp6x_ww6500_   # À ADAPTER
+
+button_card_templates:
+
+  # --- Briques de base (style sombre « fenêtre de robot ») ---
+  ll_rubrique:
+    show_icon: false
+    show_state: false
+    tap_action: {action: none}
+    hold_action: {action: none}
+    styles:
+      card:
+        - height: 30px
+        - padding: 8px 6px 0
+        - background: transparent
+        - border: none
+        - box-shadow: none
+      name:
+        - justify-self: start
+        - font-size: 12px
+        - font-weight: 800
+        - letter-spacing: .14em
+        - text-transform: uppercase
+        - color: "#b7b9c0"
+
+  ll_bouton:
+    show_state: false
+    hold_action: {action: none}
+    variables: {couleur: "#11998e", couleur2: "#38ef7d", g: false}
+    styles:
+      card:
+        - height: "[[[ return variables.g ? '62px' : '78px'; ]]]"
+        - padding: 0 12px
+        - border-radius: 20px
+        - border: none
+        - color: white
+        - background: "[[[ return `linear-gradient(135deg, ${variables.couleur}, ${variables.couleur2})`; ]]]"
+        - box-shadow: "[[[ return `0 8px 20px ${variables.couleur}55`; ]]]"
+      grid:
+        - grid-template-areas: '"i n"'
+        - grid-template-columns: min-content 1fr
+        - grid-template-rows: 1fr
+        - column-gap: 10px
+      icon:
+        - width: "[[[ return variables.g ? '22px' : '28px'; ]]]"
+        - color: white
+      img_cell:
+        - width: "[[[ return variables.g ? '40px' : '50px'; ]]]"
+        - height: "[[[ return variables.g ? '40px' : '50px'; ]]]"
+        - border-radius: 13px
+        - background: rgba(255,255,255,.22)
+      name:
+        - justify-self: start
+        - font-size: "[[[ return variables.g ? '14px' : '18px'; ]]]"
+        - font-weight: 800
+        - white-space: nowrap
+        - overflow: hidden
+        - text-overflow: ellipsis
+
+  ll_case:
+    show_state: false
+    hold_action: {action: none}
+    variables: {c1: "#00c6ff", c2: "#0072ff", g: false, opt: "", sel: false}
+    styles:
+      card:
+        - height: "[[[ return variables.g ? '54px' : '64px'; ]]]"
+        - padding: 0 12px
+        - border-radius: 18px
+        - color: white
+        - background: "[[[ return variables.sel ? `linear-gradient(135deg, ${variables.c1}, ${variables.c2})` : '#26272d'; ]]]"
+        - border: "[[[ return variables.sel ? '1px solid transparent' : '1px solid rgba(255,255,255,.10)'; ]]]"
+        - box-shadow: "[[[ return variables.sel ? `0 0 18px ${variables.c1}88` : 'none'; ]]]"
+      grid:
+        - grid-template-areas: '"i n"'
+        - grid-template-columns: min-content 1fr
+        - grid-template-rows: 1fr
+        - column-gap: 10px
+      icon:
+        - width: "[[[ return variables.g ? '20px' : '24px'; ]]]"
+        - color: white
+      img_cell:
+        - width: "[[[ return variables.g ? '22px' : '28px'; ]]]"
+      name:
+        - justify-self: start
+        - font-size: "[[[ return variables.g ? '13px' : '15px'; ]]]"
+        - font-weight: 700
+        - white-space: normal
+        - text-align: left
+        - line-height: "1.15"
+
+  # Case de choix pour une entité select (option = variables.opt), allumée quand elle est choisie.
+  ll_choix:
+    template: ll_case
+    variables:
+      sel: "[[[ return entity.state === variables.opt; ]]]"
+    tap_action:
+      action: perform-action
+      perform_action: select.select_option
+      target:
+        entity_id: "[[[ return entity.entity_id; ]]]"
+      data:
+        option: "[[[ return variables.opt; ]]]"
+
+  # --- Spécifiques au lave-linge ---
+
+  # Température : les options changent selon le programme (ex. Super Éco = froid seulement,
+  # Draps = froid/20/30/40). Chaque case affiche l'option n° variables.i, et se cache si elle n'existe pas.
+  ll_temp:
+    template: ll_case
+    entity: select.samsung_washer_tp6x_ww6500_temperature_de_lavage
+    icon: mdi:thermometer-water
+    name: >-
+      [[[ const o = (entity.attributes.options || [])[variables.i]; if (!o) return '';
+      if (o === 'cold') return 'Froide'; const n = (String(o).match(/\d+/) || [])[0]; return n ? n + '°' : o; ]]]
+    variables:
+      i: 0
+      sel: "[[[ const o = (entity.attributes.options || [])[variables.i]; return !!o && entity.state === o; ]]]"
+      c1: "#ff7a29"
+      c2: "#ff416c"
+      g: true
+    tap_action:
+      action: perform-action
+      perform_action: select.select_option
+      target:
+        entity_id: select.samsung_washer_tp6x_ww6500_temperature_de_lavage
+      data:
+        option: "[[[ return (entity.attributes.options || [])[variables.i]; ]]]"
+    styles:
+      card:
+        - display: "[[[ return (entity.attributes.options || [])[variables.i] ? 'block' : 'none'; ]]]"
+
+  ll_auto:
+    template: ll_case
+    entity: input_boolean.lave_linge_lancement_auto
+    icon: mdi:clock-start
+    name: "[[[ return entity.state === 'on' ? 'Armé : départ si absents ou à 22h' : 'Armer le lancement auto'; ]]]"
+    variables:
+      sel: "[[[ return entity.state === 'on'; ]]]"
+      c1: "#11998e"
+      c2: "#38ef7d"
+    tap_action: {action: toggle}
+
+  ll_differee:
+    template: ll_case
+    entity: number.samsung_washer_tp6x_ww6500_fin_differee
+    icon: mdi:timer-outline
+    name: "[[[ const n = Number(entity.state); return isNaN(n) || n === 0 ? 'Fin différée : non' : 'Fin différée : ' + n + ' h'; ]]]"
+    variables:
+      sel: "[[[ return Number(entity.state) > 0; ]]]"
+      c1: "#4776e6"
+      c2: "#8e54e9"
+    tap_action: {action: more-info}
+
+  # En-tête : état, programme · étape · heure de fin, barre d'avancement, 4 infos, et le lave-linge
+  # dessiné (tambour qui tourne, eau, linge, minuterie de l'écran) à droite.
+  ll_tete:
+    entity: sensor.samsung_washer_tp6x_ww6500_etat_de_la_machine
+    show_icon: false
+    show_name: false
+    show_state: false
+    tap_action: {action: none}
+    hold_action: {action: more-info}
+    triggers_update:
+      - sensor.samsung_washer_tp6x_ww6500_etat_de_la_machine
+      - sensor.samsung_washer_tp6x_ww6500_progression
+      - sensor.samsung_washer_tp6x_ww6500_pourcentage_de_progression
+      - sensor.samsung_washer_tp6x_ww6500_temps_avant_la_fin
+      - sensor.samsung_washer_tp6x_ww6500_fin_estimee
+      - binary_sensor.samsung_washer_tp6x_ww6500_smart_control
+      - select.samsung_washer_tp6x_ww6500_programme
+      - input_boolean.lave_linge_lancement_auto
+      - sensor.lave_linge_power            # À ADAPTER (mesure ou estimation Powercalc)
+    variables:
+      taille: 150
+    custom_fields:
+      etat: >-
+        [[[ const s = entity.state; return s === 'active' ? '🫧 Lavage en cours' : s === 'pause' ? '⏸ En pause'
+        : ['unavailable','unknown'].includes(s) ? '💤 Hors ligne' : '✅ Arrêté'; ]]]
+      sous: >-
+        [[[ const g = e => { const x = states[e]; return x && !['unknown','unavailable'].includes(x.state) ? x.state : null; };
+        const P = {'5b':'Coton','5c':'Extra rapide','5d':'Super Éco','5e':'Délicat','5f':'Spécial bébé','60':'Vêtements d\'extérieur','61':'Textiles foncés','63':'Nettoyage du tambour','64':'Rinçage + essorage','65':'Laine','66':'Draps','67':'Synthétiques','68':'Coton Éco','6c':'Jean'};
+        const M = {wash:'Lavage', rinse:'Rinçage', spin:'Essorage', finish:'Terminé', idle:'En attente', none:'En attente', drying:'Séchage', weightSensing:'Pesée du linge', delayWash:'Départ différé'};
+        const out = []; const pg = g('select.samsung_washer_tp6x_ww6500_programme'); if (pg) out.push('🧺 ' + (P[pg] || pg));
+        const p = g('sensor.samsung_washer_tp6x_ww6500_progression'); if (p) out.push(M[p] || p);
+        const f = g('sensor.samsung_washer_tp6x_ww6500_fin_estimee');
+        if (f && ['active','pause'].includes(entity.state)) { const d = new Date(f); if (!isNaN(d)) out.push('Fin à ' + d.toLocaleTimeString('fr-BE', {hour: '2-digit', minute: '2-digit'})); }
+        return out.join(' · ') || '&nbsp;'; ]]]
+      barre: >-
+        [[[ const pr = Number((states['sensor.samsung_washer_tp6x_ww6500_pourcentage_de_progression'] || {}).state);
+        const v = isNaN(pr) ? 0 : Math.max(0, Math.min(100, pr));
+        return `<div style="display:flex;align-items:center;gap:10px;font-size:17px;font-weight:700"><ha-icon icon="mdi:progress-clock" style="--mdc-icon-size:22px;color:#5ee1ff"></ha-icon>${Math.round(v)} %<div style="flex:1;max-width:260px;height:9px;border-radius:5px;background:rgba(255,255,255,.12);overflow:hidden"><div style="width:${v}%;height:100%;border-radius:5px;background:linear-gradient(90deg,#36d1dc,#5b86e5)"></div></div></div>`; ]]]
+      infos: >-
+        [[[ const x = e => { const y = states[e]; return y && !['unknown','unavailable'].includes(y.state) ? y.state : null; };
+        const tuile = (ic, val, lab, col) => `<div style="background:rgba(255,255,255,.06);border-radius:12px;padding:8px 4px;text-align:center"><ha-icon icon="${ic}" style="--mdc-icon-size:20px;color:${col}"></ha-icon><div style="font-size:14px;font-weight:700;margin-top:2px;white-space:nowrap">${val}</div><div style="font-size:10px;color:#9a9a9a;white-space:nowrap">${lab}</div></div>`;
+        const m = Number(x('sensor.samsung_washer_tp6x_ww6500_temps_avant_la_fin'));
+        const reste = isNaN(m) || !['active','pause'].includes(entity.state) ? '—' : (m >= 60 ? Math.floor(m / 60) + ' h ' + String(Math.round(m % 60)).padStart(2, '0') : Math.round(m) + ' min');
+        const sc = x('binary_sensor.samsung_washer_tp6x_ww6500_smart_control') === 'on';
+        const au = x('input_boolean.lave_linge_lancement_auto') === 'on';
+        const w = Number(x('sensor.lave_linge_power'));
+        return `<div style="display:grid;grid-template-columns:repeat(4,1fr);gap:8px;width:100%">${tuile('mdi:timer-sand', reste, 'Temps restant', '#5ee1ff')}${tuile('mdi:flash', isNaN(w) ? '—' : Math.round(w) + ' W', 'Consommation', '#ffd200')}${tuile(sc ? 'mdi:cellphone-wireless' : 'mdi:cellphone-off', sc ? 'Activé' : 'À activer', 'Smart Control', sc ? '#38ef7d' : '#ffb347')}${tuile('mdi:clock-start', au ? 'Armé' : 'Non', 'Lancement auto', au ? '#38ef7d' : '#9a9a9a')}</div>`; ]]]
+      dessin: |-
+        [[[ const s = entity.state; const fi = states['sensor.samsung_washer_tp6x_ww6500_fin_estimee']; const ms = fi ? new Date(fi.state).getTime() - Date.now() : NaN; const reste = isNaN(ms) || ms < 0 ? '--:--' : Math.floor(ms / 3600000) + ':' + String(Math.floor(ms / 60000) % 60).padStart(2, '0'); const run = s === 'active', pause = s === 'pause'; const w = variables.taille || 100; const id = 'll' + Math.round(w);
+        const linge = [['#ff6b6b','M-14 -6 l10 -6 l8 4 l10 -4 l8 6 l-4 8 l-6 -2 l0 14 l-20 0 l0 -14 l-6 2 Z'],['#4dabf7','M-10 -4 q10 -8 20 0 q-2 12 -10 14 q-8 -2 -10 -14 Z'],['#ffd43b','M-6 -10 l6 0 l0 14 l8 4 l-2 6 l-14 -6 Z'],['#69db7c','M-12 -6 l24 0 l-2 12 l-20 0 Z'],['#f783ac','M-8 -8 q8 -6 16 0 l2 14 q-10 6 -20 0 Z']];
+        const pos = [[0,-16,20],[16,4,-30],[-14,6,60],[2,18,10],[-4,-2,-50]];
+        const tas = linge.map(([c, d], i) => { const [x, y, r] = pos[i]; return `<path d="${d}" fill="${c}" transform="translate(${70 + x * .9},${run ? 92 + y * .9 : 116 + (y > 0 ? -3 : 2) - Math.abs(x) * .12}) rotate(${r}) scale(.9)" stroke="rgba(0,0,0,.25)" stroke-width=".8"/>`; }).join('');
+        return `<style>@keyframes ll-tambour-${id} { 0% { transform: rotate(0deg); } 70% { transform: rotate(300deg); } 100% { transform: rotate(360deg); } } @keyframes ll-eau-${id} { 0%,100% { transform: translateX(0); } 50% { transform: translateX(-12px); } } @keyframes ll-led-${id} { 0%,100% { opacity: .4; } 50% { opacity: 1; } }</style><svg viewBox="0 0 140 170" width="${w}" height="${Math.round(w * 170 / 140)}" style="overflow:visible;display:block"><defs><linearGradient id="ll-c-${id}" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#ffffff"/><stop offset=".6" stop-color="#f1f2f4"/><stop offset="1" stop-color="#d2d5db"/></linearGradient><radialGradient id="ll-v-${id}" cx=".4" cy=".35" r=".75"><stop offset="0" stop-color="#3b4a5a"/><stop offset="1" stop-color="#11161c"/></radialGradient><radialGradient id="ll-h-${id}" cx=".5" cy=".5" r=".5"><stop offset=".82" stop-color="#9aa0a8"/><stop offset=".9" stop-color="#eef0f2"/><stop offset="1" stop-color="#7d838c"/></radialGradient><clipPath id="ll-k-${id}"><circle cx="70" cy="98" r="36"/></clipPath></defs><ellipse cx="70" cy="166" rx="64" ry="6" fill="rgba(0,0,0,.45)" style="filter:blur(2px)"/><rect x="8" y="4" width="124" height="160" rx="10" fill="url(#ll-c-${id})"/><rect x="8" y="4" width="124" height="34" rx="10" fill="#f8f9fa"/><path d="M8 38 L132 38" stroke="rgba(0,0,0,.12)" stroke-width="1.4"/><rect x="14" y="10" width="34" height="13" rx="3" fill="#e6e8eb" stroke="#cfd2d7" stroke-width=".8"/><path d="M18 18 L44 18" stroke="#c3c6cc" stroke-width="1.4"/><rect x="58" y="11" width="40" height="16" rx="4" fill="#15181d"/><text x="78" y="23" text-anchor="middle" font-family="Arial, sans-serif" font-size="9" font-weight="700" fill="${run ? '#5ee1ff' : pause ? '#ffb347' : '#3a4450'}">${run || pause ? reste : '--:--'}</text><circle cx="116" cy="20" r="9" fill="#e9ebee" stroke="#c0c4ca" stroke-width="1.2"/><circle cx="116" cy="20" r="5" fill="#f9fafb" stroke="#d1d4d9"/><path d="M116 13 L116 16" stroke="#8a9099" stroke-width="1.4"/><circle cx="104" cy="31" r="1.6" fill="${run ? '#5ee1ff' : pause ? '#ffb347' : '#c9ccd2'}" style="${run || pause ? `animation:ll-led-${id} 1.6s ease-in-out infinite` : ''}"/><circle cx="70" cy="98" r="48" fill="#e7e9ec" stroke="#cdd0d5" stroke-width="1"/><circle cx="70" cy="98" r="42" fill="url(#ll-h-${id})"/><circle cx="70" cy="98" r="36" fill="url(#ll-v-${id})"/><g clip-path="url(#ll-k-${id})">${run ? `<g style="animation:ll-eau-${id} 2.4s ease-in-out infinite"><path d="M20 116 q8 -5 16 0 t16 0 t16 0 t16 0 t16 0 t16 0 L130 140 L20 140 Z" fill="rgba(110,190,255,.45)"/></g>` : ''}<g style="transform-origin:70px 98px;${run ? `animation:ll-tambour-${id} 1.6s cubic-bezier(.45,.05,.55,.95) infinite` : ''}">${tas}</g><circle cx="70" cy="98" r="36" fill="none" stroke="rgba(0,0,0,.35)" stroke-width="3" stroke-dasharray="2 6"/></g><path d="M44 76 A34 34 0 0 1 82 64" fill="none" stroke="rgba(255,255,255,.35)" stroke-width="4" stroke-linecap="round"/><rect x="114" y="88" width="6" height="22" rx="3" fill="#c3c6cc"/><rect x="12" y="152" width="116" height="8" rx="3" fill="#e2e4e8"/></svg>`; ]]]
+    styles:
+      card:
+        - padding: 14px 16px 16px
+        - border-radius: 20px
+        - border: none
+        - color: white
+        - background: radial-gradient(ellipse at 78% 40%, #36d1dc30 0%, #18171b 55%, #0c0c0e 100%)
+        - box-shadow: 0 12px 30px rgba(0,0,0,.5)
+      grid:
+        # Sur téléphone : '"dessin" "etat" "sous" "barre" "infos"', colonnes 1fr, et repeat(2,1fr) dans « infos ».
+        - grid-template-areas: '"etat dessin" "sous dessin" "barre dessin" "infos infos"'
+        - grid-template-columns: 1fr 240px
+        - grid-template-rows: min-content min-content 1fr min-content
+        - row-gap: 8px
+        - column-gap: 10px
+      custom_fields:
+        etat: [{justify-self: start}, {font-size: 24px}, {font-weight: 800}]
+        sous: [{justify-self: start}, {font-size: 13px}, {color: "#9a9a9a"}, {font-weight: 600}]
+        barre: [{justify-self: stretch}, {align-self: start}]
+        infos: [{width: 100%}, {margin-top: 6px}]
+        dessin: [{justify-self: center}, {align-self: center}, {pointer-events: none}, {filter: "drop-shadow(0 3px 6px rgba(0,0,0,.45))"}]
+
+# ----------------------------------------------------------------------------------------------
+# À mettre sur la tuile du lave-linge (une custom:button-card). Aucun [[[ ]]] ici, voir le piège en haut.
+# Sur téléphone : rayon 22 px, pas de min-width, Programme sur 2 colonnes, Température/Essorage sur 3.
+tap_action:
+  action: fire-dom-event
+  browser_mod:
+    service: browser_mod.popup
+    data:
+      title: Lave-linge
+      style: >-
+        --popup-background-color: #17181d; --popup-border-radius: 30px; --ha-dialog-border-radius: 30px;
+        --popup-min-width: 860px; --popup-max-width: 960px; --primary-text-color: #f1f1f1;
+        --secondary-text-color: #9aa0a6; --ha-card-background: transparent; --card-background-color: #17181d;
+        --mdc-theme-surface: #17181d; --ha-dialog-surface-background: #17181d; --primary-color: #38ef7d;
+      content:
+        type: custom:vertical-stack-in-card
+        card_mod:
+          style: |-
+            ha-card { background: radial-gradient(circle at 0% 0%, #36d1dc59, transparent 55%), radial-gradient(circle at 100% 100%, #5b86e559, transparent 55%), #17181d !important; border-radius: 30px !important; border: 1px solid rgba(255,255,255,.14) !important; box-shadow: 0 30px 90px rgba(0,0,0,.75), 0 0 46px #36d1dc4d !important; padding: 16px 18px 18px !important; animation: fenetre-in .55s cubic-bezier(.2,1.35,.4,1) both; }
+            @keyframes fenetre-in { from { opacity: 0; transform: translateY(70px) scale(.8) rotate(-2deg); } to { opacity: 1; transform: none; } }
+            #root > * { margin-bottom: 8px; }
+        cards:
+          - {type: custom:button-card, template: ll_tete}
+
+          - {type: custom:button-card, template: ll_rubrique, name: Commandes}
+          - type: grid
+            columns: 3
+            square: false
+            cards:
+              - type: custom:button-card
+                template: ll_bouton
+                icon: mdi:play
+                name: Démarrer
+                variables: {couleur: "#11998e", couleur2: "#38ef7d"}
+                tap_action:
+                  action: perform-action
+                  perform_action: button.press
+                  target: {entity_id: button.samsung_washer_tp6x_ww6500_demarrer}
+              - type: custom:button-card
+                template: ll_bouton
+                icon: mdi:pause
+                name: Pause
+                variables: {couleur: "#f7971e", couleur2: "#ffd200"}
+                tap_action:
+                  action: perform-action
+                  perform_action: button.press
+                  target: {entity_id: button.samsung_washer_tp6x_ww6500_pause}
+              - type: custom:button-card
+                template: ll_bouton
+                icon: mdi:stop
+                name: Arrêter
+                variables: {couleur: "#ff416c", couleur2: "#ff4b2b"}
+                tap_action:
+                  action: perform-action
+                  perform_action: button.press
+                  target: {entity_id: button.samsung_washer_tp6x_ww6500_arreter}
+                  confirmation: {text: "Arrêter le lavage en cours ?"}
+
+          - {type: custom:button-card, template: ll_rubrique, name: Programme}
+          - type: grid
+            columns: 5
+            square: false
+            cards:
+              - {type: custom:button-card, template: ll_choix, entity: select.samsung_washer_tp6x_ww6500_programme, icon: mdi:tshirt-crew, name: Coton, variables: {opt: 5b, c1: "#4776e6", c2: "#8e54e9", g: true}}
+              - {type: custom:button-card, template: ll_choix, entity: select.samsung_washer_tp6x_ww6500_programme, icon: mdi:run-fast, name: Extra rapide, variables: {opt: 5c, c1: "#4776e6", c2: "#8e54e9", g: true}}
+              - {type: custom:button-card, template: ll_choix, entity: select.samsung_washer_tp6x_ww6500_programme, icon: mdi:leaf, name: Super Éco, variables: {opt: 5d, c1: "#4776e6", c2: "#8e54e9", g: true}}
+              - {type: custom:button-card, template: ll_choix, entity: select.samsung_washer_tp6x_ww6500_programme, icon: mdi:bed, name: Draps, variables: {opt: "66", c1: "#4776e6", c2: "#8e54e9", g: true}}
+              - {type: custom:button-card, template: ll_choix, entity: select.samsung_washer_tp6x_ww6500_programme, icon: mdi:feather, name: Délicat, variables: {opt: 5e, c1: "#4776e6", c2: "#8e54e9", g: true}}
+              - {type: custom:button-card, template: ll_choix, entity: select.samsung_washer_tp6x_ww6500_programme, icon: mdi:baby-face-outline, name: Spécial bébé, variables: {opt: 5f, c1: "#4776e6", c2: "#8e54e9", g: true}}
+              - {type: custom:button-card, template: ll_choix, entity: select.samsung_washer_tp6x_ww6500_programme, icon: mdi:hiking, name: "Vêtements d'extérieur", variables: {opt: "60", c1: "#4776e6", c2: "#8e54e9", g: true}}
+              - {type: custom:button-card, template: ll_choix, entity: select.samsung_washer_tp6x_ww6500_programme, icon: mdi:tshirt-crew-outline, name: Textiles foncés, variables: {opt: "61", c1: "#4776e6", c2: "#8e54e9", g: true}}
+              - {type: custom:button-card, template: ll_choix, entity: select.samsung_washer_tp6x_ww6500_programme, icon: mdi:washing-machine, name: Nettoyage du tambour, variables: {opt: "63", c1: "#4776e6", c2: "#8e54e9", g: true}}
+              - {type: custom:button-card, template: ll_choix, entity: select.samsung_washer_tp6x_ww6500_programme, icon: mdi:water-sync, name: Rinçage + essorage, variables: {opt: "64", c1: "#4776e6", c2: "#8e54e9", g: true}}
+              - {type: custom:button-card, template: ll_choix, entity: select.samsung_washer_tp6x_ww6500_programme, icon: mdi:hanger, name: Jean, variables: {opt: 6c, c1: "#4776e6", c2: "#8e54e9", g: true}}
+              - {type: custom:button-card, template: ll_choix, entity: select.samsung_washer_tp6x_ww6500_programme, icon: mdi:sheep, name: Laine, variables: {opt: "65", c1: "#4776e6", c2: "#8e54e9", g: true}}
+              - {type: custom:button-card, template: ll_choix, entity: select.samsung_washer_tp6x_ww6500_programme, icon: mdi:tshirt-v, name: Synthétiques, variables: {opt: "67", c1: "#4776e6", c2: "#8e54e9", g: true}}
+              - {type: custom:button-card, template: ll_choix, entity: select.samsung_washer_tp6x_ww6500_programme, icon: mdi:sprout, name: Coton Éco, variables: {opt: "68", c1: "#4776e6", c2: "#8e54e9", g: true}}
+
+          - {type: custom:button-card, template: ll_rubrique, name: Température (selon le programme)}
+          - type: grid
+            columns: 6
+            square: false
+            cards:
+              - {type: custom:button-card, template: ll_temp, variables: {i: 0}}
+              - {type: custom:button-card, template: ll_temp, variables: {i: 1}}
+              - {type: custom:button-card, template: ll_temp, variables: {i: 2}}
+              - {type: custom:button-card, template: ll_temp, variables: {i: 3}}
+              - {type: custom:button-card, template: ll_temp, variables: {i: 4}}
+              - {type: custom:button-card, template: ll_temp, variables: {i: 5}}
+
+          - {type: custom:button-card, template: ll_rubrique, name: Essorage}
+          - type: grid
+            columns: 6
+            square: false
+            cards:
+              - {type: custom:button-card, template: ll_choix, entity: select.samsung_washer_tp6x_ww6500_vitesse_d_essorage, icon: mdi:water, name: Cuve pleine, variables: {opt: rinse_hold, c1: "#36d1dc", c2: "#5b86e5", g: true}}
+              - {type: custom:button-card, template: ll_choix, entity: select.samsung_washer_tp6x_ww6500_vitesse_d_essorage, icon: mdi:cancel, name: Sans, variables: {opt: no_spin, c1: "#36d1dc", c2: "#5b86e5", g: true}}
+              - {type: custom:button-card, template: ll_choix, entity: select.samsung_washer_tp6x_ww6500_vitesse_d_essorage, icon: mdi:rotate-right, name: "400", variables: {opt: "400", c1: "#36d1dc", c2: "#5b86e5", g: true}}
+              - {type: custom:button-card, template: ll_choix, entity: select.samsung_washer_tp6x_ww6500_vitesse_d_essorage, icon: mdi:rotate-right, name: "800", variables: {opt: "800", c1: "#36d1dc", c2: "#5b86e5", g: true}}
+              - {type: custom:button-card, template: ll_choix, entity: select.samsung_washer_tp6x_ww6500_vitesse_d_essorage, icon: mdi:rotate-right, name: "1200", variables: {opt: "1200", c1: "#36d1dc", c2: "#5b86e5", g: true}}
+              - {type: custom:button-card, template: ll_choix, entity: select.samsung_washer_tp6x_ww6500_vitesse_d_essorage, icon: mdi:rotate-right, name: "1400", variables: {opt: "1400", c1: "#36d1dc", c2: "#5b86e5", g: true}}
+
+          - {type: custom:button-card, template: ll_rubrique, name: Lancement automatique}
+          - type: grid
+            columns: 2
+            square: false
+            cards:
+              - {type: custom:button-card, template: ll_auto}
+              - {type: custom:button-card, template: ll_differee}

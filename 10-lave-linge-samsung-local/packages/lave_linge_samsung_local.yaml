@@ -1,0 +1,119 @@
+# Lave-linge Samsung en local (intégration LocalThings) : programme en clair, lancement automatique, annonce de fin.
+# Testé en Belgique, décembre 2026, sur un Samsung WW6500 (famille TP6X_WW6500, ancienne API HTTPS port 8888).
+# Tout ce qui est marqué « À ADAPTER » doit être remplacé par vos entités.
+# Préfixe des entités LocalThings chez nous : samsung_washer_tp6x_ww6500_   # À ADAPTER (dépend du modèle)
+
+input_boolean:
+  # « Armer » le lancement automatique : on prépare la machine (linge, lessive, programme, porte fermée,
+  # Smart Control activé), on arme, et Home Assistant la lance au bon moment.
+  lave_linge_lancement_auto:
+    name: Lave-linge - lancement auto
+    icon: mdi:washing-machine
+
+template:
+  # LocalThings donne les programmes en codes bruts (5b, 5d, 66…) sur ce modèle.
+  # Table « washer_cycle_table_00 » des traductions de LocalThings, vérifiée sur la machine.
+  - sensor:
+      - name: Lave-linge programme
+        unique_id: lave_linge_programme_nom
+        icon: mdi:washing-machine
+        state: >-
+          {% set P = {'5b':'Coton','5c':'Extra rapide','5d':'Super Éco','5e':'Délicat','5f':'Spécial bébé',
+                      '60':"Vêtements d'extérieur",'61':'Textiles foncés','63':'Nettoyage du tambour',
+                      '64':'Rinçage + essorage','65':'Laine','66':'Draps','67':'Synthétiques',
+                      '68':'Coton Éco','6c':'Jean'} %}
+          {% set c = states('select.samsung_washer_tp6x_ww6500_programme') %}
+          {{ P.get(c, c) }}
+
+automation:
+  - id: lave_linge_lancement_automatique
+    alias: Lave-linge - lancement automatique
+    description: >-
+      Lance le lave-linge préparé et ARMÉ. Deux occasions : dès que la maison se vide en journée
+      (8h-16h, pour profiter du solaire), sinon à 22h au début des heures creuses. Ne démarre que si
+      Smart Control est actif et la machine à l'arrêt. Désarme et prévient après le lancement ;
+      en cas d'échec, prévient et reste armé.
+    mode: single
+    max_exceeded: silent
+    triggers:
+      - trigger: state
+        entity_id: binary_sensor.quelqu_un_a_la_maison   # À ADAPTER (présence de la maison)
+        to: "off"
+        id: journee
+      - trigger: time
+        at: "22:00:00"                                   # À ADAPTER (début de vos heures creuses)
+        id: creuses
+    conditions:
+      - condition: state
+        entity_id: input_boolean.lave_linge_lancement_auto
+        state: "on"
+      - condition: state
+        entity_id: binary_sensor.samsung_washer_tp6x_ww6500_smart_control
+        state: "on"
+      - condition: state
+        entity_id: sensor.samsung_washer_tp6x_ww6500_etat_de_la_machine
+        state: idle
+      - condition: or
+        conditions:
+          - condition: trigger
+            id: creuses
+          - condition: and
+            conditions:
+              - condition: trigger
+                id: journee
+              - condition: time
+                after: "08:00:00"
+                before: "16:00:00"
+    actions:
+      - action: button.press
+        target:
+          entity_id: button.samsung_washer_tp6x_ww6500_demarrer
+      # La machine met quelques secondes à passer en « active ».
+      - delay: "00:00:12"
+      - choose:
+          - conditions:
+              - condition: state
+                entity_id: sensor.samsung_washer_tp6x_ww6500_etat_de_la_machine
+                state: active
+            sequence:
+              - action: input_boolean.turn_off
+                target:
+                  entity_id: input_boolean.lave_linge_lancement_auto
+              - action: notify.mobile_app_mon_gsm                # À ADAPTER
+                data:
+                  title: 🧺 Lave-linge lancé
+                  message: >-
+                    {{ 'Lancé automatiquement ' ~ ('en journée (solaire)' if trigger.id == 'journee' else 'à 22h en heures creuses') }}.
+                    {%- set fi = states('sensor.samsung_washer_tp6x_ww6500_fin_estimee') %}
+                    {%- if fi not in ['unknown','unavailable'] %} Fin prévue vers {{ as_timestamp(fi) | timestamp_custom('%H:%M') }}.{% endif %}
+                  data:
+                    tag: lave_linge_auto
+        default:
+          - action: notify.mobile_app_mon_gsm                    # À ADAPTER
+            data:
+              title: "🧺 Lave-linge : lancement raté"
+              message: >-
+                Je n'ai pas réussi à lancer le lave-linge (porte ouverte, programme non choisi
+                ou Smart Control coupé ?). Il reste armé, tu peux réessayer.
+              data:
+                tag: lave_linge_auto
+
+  - id: lave_linge_annonce_fin
+    alias: Lave-linge - annonce de fin
+    triggers:
+      - trigger: state
+        entity_id: sensor.samsung_washer_tp6x_ww6500_progression
+        to: finish
+    actions:
+      - action: notify.mobile_app_mon_gsm                        # À ADAPTER (ou une annonce vocale)
+        data:
+          title: 🧺 Lave-linge terminé
+          message: "{{ states('sensor.lave_linge_programme') }} terminé, le linge peut être sorti."
+
+# Consommation (optionnel) : sans prise de mesure, une estimation via Powercalc (fichier YAML de Powercalc) :
+#   - entity_id: sensor.samsung_washer_tp6x_ww6500_etat_de_la_machine
+#     name: Lave-linge
+#     fixed:
+#       power: "{{ 500 if is_state('sensor.samsung_washer_tp6x_ww6500_etat_de_la_machine', 'active') else 1 }}"
+#     unavailable_power: 1
+# Attention : changer ensuite l'entité source fait créer à Powercalc des doublons (_2, _3) à nettoyer.
